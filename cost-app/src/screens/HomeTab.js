@@ -326,7 +326,7 @@ const styles = StyleSheet.create({
   },
   content: {
     paddingHorizontal: 16,
-    paddingBottom: 156,
+    paddingBottom: 170,
   },
   titleRow: {
     flexDirection: 'row',

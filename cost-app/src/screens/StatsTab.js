@@ -340,7 +340,7 @@ const styles = StyleSheet.create({
   },
   content: {
     paddingHorizontal: 16,
-    paddingBottom: 96,
+    paddingBottom: 108,
     gap: 12,
   },
   titleRow: {

@@ -2,17 +2,17 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert, Keyboard, Platform, Pressable, StyleSheet, Text, TextInput, View,
 } from 'react-native';
-import { requireNativeViewManager } from 'expo-modules-core';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Reanimated, {
   FadeInDown, FadeOutDown, useAnimatedStyle, useSharedValue, withSpring, withTiming,
 } from 'react-native-reanimated';
-import { ArrowLeftRight, ArrowUp, Home, Maximize2, Mic, Plus, Target } from 'lucide-react-native';
+import { ArrowLeftRight, ArrowUp, Maximize2, Mic, Plus } from 'lucide-react-native';
 import LiquidGlassSurface from './LiquidGlassSurface';
 import GlassButton from './GlassButton';
 import NativeIcon from './NativeIcon';
+import FloatingGlassTabBar from './FloatingGlassTabBar';
 import { useTheme } from '../theme/ThemeProvider';
-import { hapticLight, hapticSelection } from '../utils/haptics';
+import { hapticLight } from '../utils/haptics';
 import {
   cancelNativeSpeech,
   hasNativeSpeech,
@@ -21,15 +21,6 @@ import {
   stopNativeSpeech,
   subscribeSpeechEvent,
 } from '../utils/nativeBridge';
-
-let NativeTabBarView = null;
-if (Platform.OS === 'ios') {
-  try {
-    NativeTabBarView = requireNativeViewManager('CostNative', 'NativeTabBarView');
-  } catch {
-    NativeTabBarView = null;
-  }
-}
 
 const SPRING = { damping: 22, stiffness: 260, mass: 0.78 };
 const COLLAPSED_H = 54;
@@ -176,7 +167,6 @@ export default function BottomDock({
 
   const bottomPad = Math.max(16, insets.bottom + 4);
   const canSend = text.trim().length > 0;
-  const tabIndex = activeTab === 'stats' ? 1 : 0;
   const showInput = activeTab !== 'stats';
 
   useEffect(() => {
@@ -334,58 +324,10 @@ export default function BottomDock({
           </Reanimated.View>
         ) : null}
 
-        {/* 下层：记账 & 统计 两项原生液态玻璃导航（键盘弹起时自动隐藏） */}
+        {/* 下层：记账 & 统计 悬浮通透液态玻璃导航胶囊（键盘弹起时自动隐藏） */}
         {kbHeight === 0 ? (
           <View style={styles.tabWrap}>
-            {Platform.OS === 'ios' && NativeTabBarView ? (
-              <View style={[styles.nativeTabShadow, { shadowColor: colors.shadow, shadowOpacity: isDark ? 0.30 : 0.10 }]}>
-                <NativeTabBarView
-                  icons={['house', 'scope']}
-                  selectedIcons={['house.fill', 'scope']}
-                  selectedIndex={tabIndex}
-                  isDark={isDark}
-                  activeColor={colors.textStrong}
-                  inactiveColor={colors.textMuted}
-                  onValueChange={(e) => {
-                    const idx = e?.nativeEvent?.index;
-                    if (idx === 0 || idx === 1) {
-                      hapticSelection();
-                      onSelectTab?.(idx === 1 ? 'stats' : 'home');
-                    }
-                  }}
-                  style={styles.nativeTabBar}
-                />
-              </View>
-            ) : (
-              <View style={[styles.fallbackTabBar, { backgroundColor: colors.glassFallback, borderColor: colors.borderStrong }]}>
-                {[
-                  { id: 'home', sf: 'house', sfSel: 'house.fill', fb: Home },
-                  { id: 'stats', sf: 'scope', sfSel: 'scope', fb: Target },
-                ].map((t) => {
-                  const active = activeTab === t.id;
-                  return (
-                    <Pressable
-                      key={t.id}
-                      onPress={() => {
-                        hapticSelection();
-                        onSelectTab?.(t.id);
-                      }}
-                      style={[
-                        styles.fallbackTabBtn,
-                        active && { backgroundColor: colors.card },
-                      ]}
-                    >
-                      <NativeIcon
-                        name={active ? t.sfSel : t.sf}
-                        fallback={t.fb}
-                        size={21}
-                        color={active ? colors.textStrong : colors.textMuted}
-                      />
-                    </Pressable>
-                  );
-                })}
-              </View>
-            )}
+            <FloatingGlassTabBar activeTab={activeTab} onSelectTab={onSelectTab} />
           </View>
         ) : null}
       </View>
@@ -521,31 +463,5 @@ const styles = StyleSheet.create({
   },
   tabWrap: {
     alignItems: 'center',
-  },
-  nativeTabShadow: {
-    width: 212,
-    height: 48,
-    borderRadius: 24,
-    shadowOffset: { width: 0, height: 8 },
-    shadowRadius: 18,
-    elevation: 8,
-  },
-  nativeTabBar: {
-    width: 212,
-    height: 48,
-  },
-  fallbackTabBar: {
-    width: 212,
-    height: 48,
-    borderRadius: 24,
-    padding: 4,
-    flexDirection: 'row',
-    borderWidth: StyleSheet.hairlineWidth,
-  },
-  fallbackTabBtn: {
-    flex: 1,
-    borderRadius: 20,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
 });
