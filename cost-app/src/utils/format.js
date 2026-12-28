@@ -85,3 +85,17 @@ export function dateOffsetStr(baseDateStr, offsetDays) {
   const dt = new Date(y, m - 1, d + offsetDays);
   return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
 }
+
+export function formatMomDelta(cur, prev, prefix = '较上月') {
+  const c = Number(cur || 0);
+  const p = Number(prev || 0);
+  if (!(p > 0)) return null;
+  const pct = ((c - p) / p) * 100;
+  const abs = Math.abs(pct);
+  const numStr = abs >= 100 ? String(Math.round(abs)) : abs.toFixed(1);
+  const sign = pct > 0.05 ? '+' : pct < -0.05 ? '-' : '';
+  return {
+    text: `${prefix} ${sign}${numStr}%`,
+    dir: pct > 0.05 ? 1 : pct < -0.05 ? -1 : 0,
+  };
+}

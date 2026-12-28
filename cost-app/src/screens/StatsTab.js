@@ -11,7 +11,7 @@ import NativeIcon from '../components/NativeIcon';
 import { useTheme } from '../theme/ThemeProvider';
 import { useCost } from '../store/CostContext';
 import { DONUT_COLORS_EXP, DONUT_COLORS_INC, getCategoryMeta, txInLedger } from '../data/defaults';
-import { buildMonthWindow, fmtMoney, fmtShort, fmtSignedMoney, formatMonthDay, rawMoney, shiftMonthStr } from '../utils/format';
+import { buildMonthWindow, fmtMoney, fmtShort, fmtSignedMoney, formatMomDelta, formatMonthDay, rawMoney, shiftMonthStr } from '../utils/format';
 import { hapticSelection } from '../utils/haptics';
 
 export default function StatsTab({
@@ -37,27 +37,41 @@ export default function StatsTab({
 
   const [curYear, curMonth] = month.split('-').map(Number);
   const periodPrefix = isYear ? String(curYear) : month;
+  const prevPrefix = isYear ? String(curYear - 1) : shiftMonthStr(month, -1);
+  const momPrefix = isYear ? '较上年' : '较上月';
 
   const ledgerTxs = useMemo(() => (
     state.transactions.filter((t) => t.includeStats && txInLedger(t, activeLedger))
   ), [state.transactions, activeLedger]);
 
-  const { periodExp, periodInc, curTxs } = useMemo(() => {
+  const { periodExp, periodInc, prevPeriodExp, prevPeriodInc, curTxs } = useMemo(() => {
     let exp = 0;
     let inc = 0;
+    let pExp = 0;
+    let pInc = 0;
     const filtered = [];
     for (const t of ledgerTxs) {
-      if (!t.date?.startsWith(periodPrefix)) continue;
-      if (t.type === 'income') inc += t.amount;
-      else exp += t.amount;
-      if (t.type === statsType) filtered.push(t);
+      if (!t.date) continue;
+      if (t.date.startsWith(periodPrefix)) {
+        if (t.type === 'income') inc += t.amount;
+        else exp += t.amount;
+        if (t.type === statsType) filtered.push(t);
+      } else if (t.date.startsWith(prevPrefix)) {
+        if (t.type === 'income') pInc += t.amount;
+        else pExp += t.amount;
+      }
     }
     return {
       periodExp: Math.round(exp * 100) / 100,
       periodInc: Math.round(inc * 100) / 100,
+      prevPeriodExp: Math.round(pExp * 100) / 100,
+      prevPeriodInc: Math.round(pInc * 100) / 100,
       curTxs: filtered,
     };
-  }, [ledgerTxs, periodPrefix, statsType]);
+  }, [ledgerTxs, periodPrefix, prevPrefix, statsType]);
+
+  const expMom = !hideFlags.expense ? formatMomDelta(periodExp, prevPeriodExp, momPrefix) : null;
+  const incMom = !hideFlags.income ? formatMomDelta(periodInc, prevPeriodInc, momPrefix) : null;
 
   const curTotal = isExp ? periodExp : periodInc;
 
@@ -157,7 +171,7 @@ export default function StatsTab({
           </View>
         </View>
 
-        {/* 三列总览卡：支出/收入各自独立隐藏按钮 */}
+        {/* 三列总览卡：支出/收入各自独立隐藏按钮 + 较上月/较上年环比 */}
         <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
           <View style={styles.sumGrid3}>
             <View style={styles.sumCell}>
@@ -168,6 +182,17 @@ export default function StatsTab({
               <Text style={[styles.cellVal, { color: colors.accent }]} numberOfLines={1} adjustsFontSizeToFit>
                 {fmtMoney(periodExp, hideFlags.expense)}
               </Text>
+              {expMom ? (
+                <Text
+                  style={[
+                    styles.cellMom,
+                    { color: expMom.dir > 0 ? colors.danger : expMom.dir < 0 ? colors.green : colors.textMuted },
+                  ]}
+                  numberOfLines={1}
+                >
+                  {expMom.text}
+                </Text>
+              ) : null}
             </View>
 
             <View style={[styles.vSep, { backgroundColor: colors.divider }]} />
@@ -180,6 +205,17 @@ export default function StatsTab({
               <Text style={[styles.cellVal, { color: colors.orange }]} numberOfLines={1} adjustsFontSizeToFit>
                 {fmtMoney(periodInc, hideFlags.income)}
               </Text>
+              {incMom ? (
+                <Text
+                  style={[
+                    styles.cellMom,
+                    { color: incMom.dir > 0 ? colors.green : incMom.dir < 0 ? colors.danger : colors.textMuted },
+                  ]}
+                  numberOfLines={1}
+                >
+                  {incMom.text}
+                </Text>
+              ) : null}
             </View>
 
             <View style={[styles.vSep, { backgroundColor: colors.divider }]} />
@@ -195,6 +231,7 @@ export default function StatsTab({
               >
                 {fmtSignedMoney(periodInc - periodExp, hideFlags.expense || hideFlags.income)}
               </Text>
+              {(expMom || incMom) ? <Text style={styles.cellMom}> </Text> : null}
             </View>
           </View>
         </View>
@@ -443,6 +480,12 @@ const styles = StyleSheet.create({
   cellVal: {
     fontSize: 15.5,
     fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
+  cellMom: {
+    fontSize: 10.5,
+    fontWeight: '600',
+    marginTop: 4,
     fontVariant: ['tabular-nums'],
   },
   vSep: {

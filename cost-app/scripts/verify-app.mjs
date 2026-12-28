@@ -87,7 +87,11 @@ for (const f of srcFiles) {
 console.log('3) 测试本地自然语言 / 语音解析与余额解析...');
 const defaults = loadLocalModule(path.join(appRoot, 'src/data/defaults.js'));
 const { parseNaturalLocal, parseBalancePayload } = loadLocalModule(path.join(appRoot, 'src/utils/aiParser.js'));
-const { safeEvalMath } = loadLocalModule(path.join(appRoot, 'src/utils/format.js'));
+const { safeEvalMath, formatMomDelta } = loadLocalModule(path.join(appRoot, 'src/utils/format.js'));
+
+assert.equal(formatMomDelta(120, 100, '较上月').text, '较上月 +20.0%');
+assert.equal(formatMomDelta(80, 100, '较上年').text, '较上年 -20.0%');
+assert.equal(formatMomDelta(100, 0, '较上月'), null);
 
 const dsBal = parseBalancePayload('deepseek', {
   is_available: true,

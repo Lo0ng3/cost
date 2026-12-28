@@ -12,7 +12,7 @@ import { useTheme } from '../theme/ThemeProvider';
 import { useCost } from '../store/CostContext';
 import { getTxLedgers, txInLedger } from '../data/defaults';
 import {
-  currentMonthStr, fmtMoney, fmtShort, fmtSignedMoney, formatMonthDay, rawMoney, shiftMonthStr, weekdayCN,
+  currentMonthStr, fmtMoney, fmtShort, fmtSignedMoney, formatMomDelta, formatMonthDay, rawMoney, shiftMonthStr, weekdayCN,
 } from '../utils/format';
 import { hapticSelection } from '../utils/haptics';
 
@@ -26,30 +26,42 @@ export default function HomeTab({ month, onMonthChange, onOpenProfile, onEditTx 
   const [query, setQuery] = useState('');
   const [selectedDay, setSelectedDay] = useState('');
 
-  const curYear = Number(currentMonthStr().slice(0, 4));
+  const curYm = currentMonthStr();
+  const prevCurYm = shiftMonthStr(curYm, -1);
+  const curYear = Number(curYm.slice(0, 4));
   const [calYear, calMonth] = month.split('-').map(Number);
+  const prevCalYm = shiftMonthStr(month, -1);
 
-  // 当前账本全量交易（不受搜索词影响，保证列表上方总收支金额稳定不变）
+  // 当前账本全量交易（不受搜索词影响，保证列表上方本月收支与环比稳定不变）
   const ledgerAllTxs = useMemo(() => (
     state.transactions
       .filter((t) => t.date && txInLedger(t, activeLedger))
       .sort((a, b) => `${b.date} ${b.time}`.localeCompare(`${a.date} ${a.time}`))
   ), [state.transactions, activeLedger]);
 
-  // 列表顶部全量汇总（与搜索解耦）
-  const { allExp, allInc } = useMemo(() => {
-    let exp = 0;
-    let inc = 0;
+  // 列表顶部汇总：始终为「这个月」的收支及较上月环比（与搜索完全解耦）
+  const { thisMonthExp, thisMonthInc, lastMonthExp, lastMonthInc } = useMemo(() => {
+    let curE = 0;
+    let curI = 0;
+    let prevE = 0;
+    let prevI = 0;
     for (const t of ledgerAllTxs) {
       if (!t.includeStats) continue;
-      if (t.type === 'income') inc += t.amount;
-      else exp += t.amount;
+      if (t.date.startsWith(curYm)) {
+        if (t.type === 'income') curI += t.amount;
+        else curE += t.amount;
+      } else if (t.date.startsWith(prevCurYm)) {
+        if (t.type === 'income') prevI += t.amount;
+        else prevE += t.amount;
+      }
     }
     return {
-      allExp: Math.round(exp * 100) / 100,
-      allInc: Math.round(inc * 100) / 100,
+      thisMonthExp: Math.round(curE * 100) / 100,
+      thisMonthInc: Math.round(curI * 100) / 100,
+      lastMonthExp: Math.round(prevE * 100) / 100,
+      lastMonthInc: Math.round(prevI * 100) / 100,
     };
-  }, [ledgerAllTxs]);
+  }, [ledgerAllTxs, curYm, prevCurYm]);
 
   // 列表搜索过滤（仅作用于下方记录列表）
   const listFilteredTxs = useMemo(() => {
@@ -76,24 +88,33 @@ export default function HomeTab({ month, onMonthChange, onOpenProfile, onEditTx 
     return [...map.values()].sort((a, b) => b.date.localeCompare(a.date));
   }, [listFilteredTxs]);
 
-  // 日历视图：当月交易与当月汇总
+  // 日历视图：当月交易与当月/上月汇总
   const calMonthTxs = useMemo(() => (
     ledgerAllTxs.filter((t) => t.date.startsWith(month))
   ), [ledgerAllTxs, month]);
 
-  const { monthExp, monthInc } = useMemo(() => {
+  const { monthExp, monthInc, prevMonthExp, prevMonthInc } = useMemo(() => {
     let exp = 0;
     let inc = 0;
-    for (const t of calMonthTxs) {
+    let pExp = 0;
+    let pInc = 0;
+    for (const t of ledgerAllTxs) {
       if (!t.includeStats) continue;
-      if (t.type === 'income') inc += t.amount;
-      else exp += t.amount;
+      if (t.date.startsWith(month)) {
+        if (t.type === 'income') inc += t.amount;
+        else exp += t.amount;
+      } else if (t.date.startsWith(prevCalYm)) {
+        if (t.type === 'income') pInc += t.amount;
+        else pExp += t.amount;
+      }
     }
     return {
       monthExp: Math.round(exp * 100) / 100,
       monthInc: Math.round(inc * 100) / 100,
+      prevMonthExp: Math.round(pExp * 100) / 100,
+      prevMonthInc: Math.round(pInc * 100) / 100,
     };
-  }, [calMonthTxs]);
+  }, [ledgerAllTxs, month, prevCalYm]);
 
   const calendarModel = useMemo(() => {
     const first = new Date(calYear, calMonth - 1, 1);
@@ -136,40 +157,64 @@ export default function HomeTab({ month, onMonthChange, onOpenProfile, onEditTx 
     return y === curYear ? `${md} ${wd}` : `${y}年${md} ${wd}`;
   }, [curYear]);
 
-  const renderSummaryCard = (expLabel, incLabel, netLabel, expVal, incVal) => (
-    <View style={[styles.summaryCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-      <View style={styles.summaryTop}>
-        <View style={styles.summaryCol}>
-          <View style={styles.labelWithEye}>
-            <Text style={[styles.summaryLabel, { color: colors.textMuted }]}>{expLabel}</Text>
-            <EyeToggleButton hidden={hideFlags.expense} onPress={() => toggleHide('expense')} size={16} />
+  const renderSummaryCard = (expLabel, incLabel, netLabel, expVal, incVal, prevExpVal, prevIncVal) => {
+    const expMom = !hideFlags.expense ? formatMomDelta(expVal, prevExpVal, '较上月') : null;
+    const incMom = !hideFlags.income ? formatMomDelta(incVal, prevIncVal, '较上月') : null;
+    return (
+      <View style={[styles.summaryCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+        <View style={styles.summaryTop}>
+          <View style={styles.summaryCol}>
+            <View style={styles.labelWithEye}>
+              <Text style={[styles.summaryLabel, { color: colors.textMuted }]}>{expLabel}</Text>
+              <EyeToggleButton hidden={hideFlags.expense} onPress={() => toggleHide('expense')} size={16} />
+            </View>
+            <Text style={[styles.summaryVal, { color: colors.textStrong }]} numberOfLines={1} adjustsFontSizeToFit>
+              {fmtMoney(expVal, hideFlags.expense)}
+            </Text>
+            {expMom ? (
+              <Text
+                style={[
+                  styles.momText,
+                  { color: expMom.dir > 0 ? colors.danger : expMom.dir < 0 ? colors.green : colors.textMuted },
+                ]}
+              >
+                {expMom.text}
+              </Text>
+            ) : null}
           </View>
-          <Text style={[styles.summaryVal, { color: colors.textStrong }]} numberOfLines={1} adjustsFontSizeToFit>
-            {fmtMoney(expVal, hideFlags.expense)}
-          </Text>
+
+          <View style={[styles.vDivider, { backgroundColor: colors.divider }]} />
+
+          <View style={styles.summaryCol}>
+            <View style={styles.labelWithEye}>
+              <Text style={[styles.summaryLabel, { color: colors.textMuted }]}>{incLabel}</Text>
+              <EyeToggleButton hidden={hideFlags.income} onPress={() => toggleHide('income')} size={16} />
+            </View>
+            <Text style={[styles.summaryVal, { color: colors.green }]} numberOfLines={1} adjustsFontSizeToFit>
+              {fmtMoney(incVal, hideFlags.income)}
+            </Text>
+            {incMom ? (
+              <Text
+                style={[
+                  styles.momText,
+                  { color: incMom.dir > 0 ? colors.green : incMom.dir < 0 ? colors.danger : colors.textMuted },
+                ]}
+              >
+                {incMom.text}
+              </Text>
+            ) : null}
+          </View>
         </View>
 
-        <View style={[styles.vDivider, { backgroundColor: colors.divider }]} />
-
-        <View style={styles.summaryCol}>
-          <View style={styles.labelWithEye}>
-            <Text style={[styles.summaryLabel, { color: colors.textMuted }]}>{incLabel}</Text>
-            <EyeToggleButton hidden={hideFlags.income} onPress={() => toggleHide('income')} size={16} />
-          </View>
-          <Text style={[styles.summaryVal, { color: colors.green }]} numberOfLines={1} adjustsFontSizeToFit>
-            {fmtMoney(incVal, hideFlags.income)}
+        <View style={[styles.netRow, { borderTopColor: colors.divider }]}>
+          <Text style={[styles.netLabel, { color: colors.textMuted }]}>{netLabel}</Text>
+          <Text style={[styles.netVal, { color: incVal - expVal >= 0 ? colors.green : colors.textSecondary }]}>
+            {fmtSignedMoney(incVal - expVal, hideFlags.expense || hideFlags.income, true)}
           </Text>
         </View>
       </View>
-
-      <View style={[styles.netRow, { borderTopColor: colors.divider }]}>
-        <Text style={[styles.netLabel, { color: colors.textMuted }]}>{netLabel}</Text>
-        <Text style={[styles.netVal, { color: incVal - expVal >= 0 ? colors.green : colors.textSecondary }]}>
-          {fmtSignedMoney(incVal - expVal, hideFlags.expense || hideFlags.income, true)}
-        </Text>
-      </View>
-    </View>
-  );
+    );
+  };
 
   const renderDayGroup = useCallback(({ item: group }) => (
     <View style={styles.daySection}>
@@ -209,7 +254,7 @@ export default function HomeTab({ month, onMonthChange, onOpenProfile, onEditTx 
         <Text style={[styles.pageTitle, { color: colors.textStrong }]}>记账</Text>
       </View>
 
-      {renderSummaryCard('总支出', '总收入', '总结余', allExp, allInc)}
+      {renderSummaryCard('本月支出', '本月收入', '月结余', thisMonthExp, thisMonthInc, lastMonthExp, lastMonthInc)}
 
       <View style={[styles.searchBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
         <NativeIcon name="magnifyingglass" fallback={Search} size={15} color={colors.textMuted} />
@@ -233,7 +278,7 @@ export default function HomeTab({ month, onMonthChange, onOpenProfile, onEditTx 
         </Text>
       ) : null}
     </View>
-  ), [colors, allExp, allInc, hideFlags, query, listFilteredTxs.length]);
+  ), [colors, thisMonthExp, thisMonthInc, lastMonthExp, lastMonthInc, hideFlags, query, listFilteredTxs.length]);
 
   return (
     <View style={[styles.root, { backgroundColor: colors.bg }]}>
@@ -311,7 +356,7 @@ export default function HomeTab({ month, onMonthChange, onOpenProfile, onEditTx 
             </View>
           </View>
 
-          {renderSummaryCard('本月支出', '本月收入', '月结余', monthExp, monthInc)}
+          {renderSummaryCard('本月支出', '本月收入', '月结余', monthExp, monthInc, prevMonthExp, prevMonthInc)}
 
           <View style={[styles.calCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
             <View style={styles.weekRow}>
@@ -456,6 +501,12 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     fontVariant: ['tabular-nums'],
     letterSpacing: -0.4,
+  },
+  momText: {
+    fontSize: 11,
+    fontWeight: '600',
+    marginTop: 4,
+    fontVariant: ['tabular-nums'],
   },
   vDivider: {
     width: StyleSheet.hairlineWidth,

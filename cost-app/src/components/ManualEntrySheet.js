@@ -3,7 +3,7 @@ import {
   Alert, LayoutAnimation, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, UIManager, View,
 } from 'react-native';
 import DateTimePicker from '@react-native-community/datetimepicker';
-import { ArrowLeftRight, Calendar, ChevronDown, Delete, Wallet } from 'lucide-react-native';
+import { ArrowLeftRight, ArrowUpDown, Calendar, ChevronDown, Delete, Wallet } from 'lucide-react-native';
 import GlassSheetModal from './GlassSheetModal';
 import GlassButton from './GlassButton';
 import NativeMenuButton from './NativeMenuButton';
@@ -265,28 +265,51 @@ export default function ManualEntrySheet({ visible, initialMode = 'expense', onC
       )}
     >
       <View style={styles.bodyWrap}>
-        <ScrollView style={styles.middleScroll} contentContainerStyle={styles.middleContent} showsVerticalScrollIndicator={false}>
+        <ScrollView
+          style={styles.middleScroll}
+          contentContainerStyle={[styles.middleContent, mode === 'transfer' && styles.middleContentTransfer]}
+          showsVerticalScrollIndicator={false}
+        >
           {mode === 'transfer' ? (
             <View style={styles.transferBox}>
               <Text style={[styles.fieldLbl, { color: colors.textMuted }]}>转出账户</Text>
               <NativeMenuButton
                 items={transferAccountItems(fromAcc)}
                 onSelect={setFromAcc}
-                cornerRadius={14}
+                cornerRadius={24}
                 style={styles.transferPickBtn}
               >
-                <Text style={[styles.transferPickText, { color: colors.textStrong }]}>{fromAcc || '选择转出账户'}</Text>
+                <Text style={[styles.transferPickText, { color: colors.textStrong }]} numberOfLines={1}>
+                  {fromAcc || '选择转出账户'}
+                </Text>
                 <NativeIcon name="chevron.down" fallback={ChevronDown} size={14} color={colors.textMuted} />
               </NativeMenuButton>
 
-              <Text style={[styles.fieldLbl, { color: colors.textMuted, marginTop: 14 }]}>转入账户</Text>
+              <View style={styles.swapRow}>
+                <GlassButton
+                  onPress={() => {
+                    hapticSelection();
+                    setFromAcc(toAcc);
+                    setToAcc(fromAcc);
+                  }}
+                  cornerRadius={18}
+                  style={styles.swapBtn}
+                  contentStyle={styles.swapBtn}
+                >
+                  <NativeIcon name="arrow.up.arrow.down" fallback={ArrowUpDown} size={15} color={colors.accent} />
+                </GlassButton>
+              </View>
+
+              <Text style={[styles.fieldLbl, { color: colors.textMuted }]}>转入账户</Text>
               <NativeMenuButton
                 items={transferAccountItems(toAcc)}
                 onSelect={setToAcc}
-                cornerRadius={14}
+                cornerRadius={24}
                 style={styles.transferPickBtn}
               >
-                <Text style={[styles.transferPickText, { color: colors.textStrong }]}>{toAcc || '选择转入账户'}</Text>
+                <Text style={[styles.transferPickText, { color: colors.textStrong }]} numberOfLines={1}>
+                  {toAcc || '选择转入账户'}
+                </Text>
                 <NativeIcon name="chevron.down" fallback={ChevronDown} size={14} color={colors.textMuted} />
               </NativeMenuButton>
             </View>
@@ -609,6 +632,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 12,
   },
+  middleContentTransfer: {
+    flexGrow: 1,
+    justifyContent: 'center',
+    paddingHorizontal: 22,
+  },
   catRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
@@ -693,23 +721,34 @@ const styles = StyleSheet.create({
     maxWidth: 58,
   },
   transferBox: {
-    paddingHorizontal: 8,
-    paddingTop: 8,
+    width: '100%',
+    alignItems: 'center',
   },
   fieldLbl: {
-    fontSize: 12,
+    fontSize: 12.5,
     fontWeight: '600',
-    marginBottom: 6,
+    marginBottom: 8,
+    textAlign: 'center',
   },
   transferPickBtn: {
-    height: 44,
-    paddingHorizontal: 14,
-    justifyContent: 'space-between',
+    width: '100%',
+    height: 48,
+    paddingHorizontal: 18,
   },
   transferPickText: {
-    fontSize: 14.5,
+    fontSize: 15.5,
     fontWeight: '600',
     marginRight: 6,
+    textAlign: 'center',
+  },
+  swapRow: {
+    marginVertical: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  swapBtn: {
+    width: 36,
+    height: 36,
   },
   datePickerWrap: {
     marginTop: 10,
