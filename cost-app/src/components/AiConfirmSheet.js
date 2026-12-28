@@ -6,6 +6,7 @@ import NativeMenuButton from './NativeMenuButton';
 import NativeIcon from './NativeIcon';
 import { useTheme } from '../theme/ThemeProvider';
 import { useCost } from '../store/CostContext';
+import { formatLedgerPillLabel, getTxLedgers } from '../data/defaults';
 import { hapticSuccess } from '../utils/haptics';
 
 export default function AiConfirmSheet({ visible, sourceText, initialDrafts = [], onClose }) {
@@ -14,8 +15,24 @@ export default function AiConfirmSheet({ visible, sourceText, initialDrafts = []
   const [drafts, setDrafts] = useState([]);
 
   useEffect(() => {
-    if (visible) setDrafts(initialDrafts.map((d) => ({ ...d, amountStr: String(d.amount || '') })));
+    if (visible) {
+      setDrafts(initialDrafts.map((d) => {
+        const ls = getTxLedgers(d);
+        return { ...d, ledger: ls[0], ledgers: ls, amountStr: String(d.amount || '') };
+      }));
+    }
   }, [visible, initialDrafts]);
+
+  const toggleDraftLedger = (idx, ledgerId) => {
+    setDrafts((prev) => prev.map((d, i) => {
+      if (i !== idx) return d;
+      const cur = getTxLedgers(d);
+      const next = cur.includes(ledgerId)
+        ? (cur.length > 1 ? cur.filter((x) => x !== ledgerId) : cur)
+        : [...cur, ledgerId];
+      return { ...d, ledger: next[0], ledgers: next };
+    }));
+  };
 
   const updateDraft = (idx, patch) => {
     setDrafts((prev) => prev.map((d, i) => (i === idx ? { ...d, ...patch } : d)));
@@ -167,14 +184,16 @@ export default function AiConfirmSheet({ visible, sourceText, initialDrafts = []
                       </NativeMenuButton>
                     </View>
                     <View style={styles.field}>
-                      <Text style={[styles.lbl, { color: colors.textMuted }]}>账本</Text>
+                      <Text style={[styles.lbl, { color: colors.textMuted }]}>账本（可多选）</Text>
                       <NativeMenuButton
-                        items={state.ledgers.map((l) => ({ id: l.id, title: l.name, selected: d.ledger === l.id }))}
-                        onSelect={(v) => updateDraft(idx, { ledger: v })}
+                        items={state.ledgers.map((l) => ({ id: l.id, title: l.name, symbol: 'book.closed', selected: getTxLedgers(d).includes(l.id) }))}
+                        menuTitle="归属账本（可多选）"
+                        multiSelect
+                        onSelect={(v) => toggleDraftLedger(idx, v)}
                         cornerRadius={10}
                         style={styles.menuBtn}
                       >
-                        <Text style={[styles.menuText, { color: colors.textStrong }]} numberOfLines={1}>{d.ledger}</Text>
+                        <Text style={[styles.menuText, { color: colors.textStrong }]} numberOfLines={1}>{formatLedgerPillLabel(getTxLedgers(d))}</Text>
                         <NativeIcon name="chevron.down" fallback={ChevronDown} size={12} color={colors.textMuted} />
                       </NativeMenuButton>
                     </View>

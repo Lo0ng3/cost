@@ -5,6 +5,7 @@ import {
   DEFAULT_AI_CONFIG,
   DEFAULT_CATEGORIES,
   DEFAULT_LEDGERS,
+  getTxLedgers,
   LEDGER_COLORS,
 } from '../data/defaults';
 import { currentMonthStr, nowTimeStr, shiftMonthStr, todayStr } from '../utils/format';
@@ -14,12 +15,21 @@ const HIDE_KEY = '@cost_app_hide_v1';
 
 const CostContext = createContext(null);
 
+function normalizeLedgersList(ledgers, fallbackLedger, defaultLedgerId = '总账本') {
+  const raw = Array.isArray(ledgers) && ledgers.length
+    ? ledgers
+    : [fallbackLedger || defaultLedgerId];
+  const uniq = [...new Set(raw.map((x) => String(x || '').trim()).filter(Boolean))];
+  return uniq.length ? uniq : [defaultLedgerId];
+}
+
 function makeInitialState() {
   return {
     ledgers: DEFAULT_LEDGERS,
     accounts: DEFAULT_ACCOUNTS,
     categories: DEFAULT_CATEGORIES,
     customCatMeta: {},
+    customSubMeta: {},
     transactions: [],
     transfers: [],
     aiConfig: DEFAULT_AI_CONFIG,
@@ -207,6 +217,7 @@ export function CostProvider({ children }) {
           nextAccounts = applyAccountDeltaOnList(nextAccounts, d.fromAccount, -amt);
           nextAccounts = applyAccountDeltaOnList(nextAccounts, d.toAccount, amt);
         } else {
+          const txLedgers = normalizeLedgersList(d.ledgers, d.ledger, prev.ledgers[0]?.id || '总账本');
           newTxs.push({
             id: `tx_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
             date: d.date || todayStr(),
@@ -217,7 +228,8 @@ export function CostProvider({ children }) {
             cat2: d.cat2 || '',
             account: d.account || '',
             includeStats: d.includeStats !== false,
-            ledger: d.ledger || prev.ledgers[0]?.id || '总账本',
+            ledger: txLedgers[0],
+            ledgers: txLedgers,
             note: d.note || '',
           });
           nextAccounts = applyAccountDeltaOnList(nextAccounts, d.account, d.type === 'income' ? amt : -amt);
@@ -237,7 +249,17 @@ export function CostProvider({ children }) {
     mutateState((prev) => {
       const old = prev.transactions.find((t) => t.id === txId);
       if (!old) return prev;
-      const updated = { ...old, ...patch, amount: Math.round(Number(patch.amount ?? old.amount) * 100) / 100 };
+      const defaultLedgerId = prev.ledgers[0]?.id || '总账本';
+      const nextLedgers = (patch.ledgers || patch.ledger)
+        ? normalizeLedgersList(patch.ledgers, patch.ledger, defaultLedgerId)
+        : getTxLedgers(old);
+      const updated = {
+        ...old,
+        ...patch,
+        ledger: nextLedgers[0],
+        ledgers: nextLedgers,
+        amount: Math.round(Number(patch.amount ?? old.amount) * 100) / 100,
+      };
       let nextAccounts = applyAccountDeltaOnList(prev.accounts, old.account, old.type === 'income' ? -old.amount : old.amount);
       nextAccounts = applyAccountDeltaOnList(nextAccounts, updated.account, updated.type === 'income' ? updated.amount : -updated.amount);
       return {
@@ -357,21 +379,31 @@ export function CostProvider({ children }) {
     mutateState((prev) => {
       if (prev.ledgers.length <= 1) return prev;
       const next = prev.ledgers.filter((l) => l.id !== ledgerId);
-      return { ...prev, ledgers: next };
+      const fallbackId = next[0]?.id || '总账本';
+      const nextTxs = prev.transactions.map((t) => {
+        const ls = getTxLedgers(t);
+        if (!ls.includes(ledgerId)) return t;
+        const filtered = ls.filter((id) => id !== ledgerId);
+        const finalList = filtered.length ? filtered : [fallbackId];
+        return { ...t, ledger: finalList[0], ledgers: finalList };
+      });
+      return { ...prev, ledgers: next, transactions: nextTxs };
     });
     setActiveLedger((cur) => (cur === ledgerId ? '总账本' : cur));
   }, [mutateState]);
 
-  const addCategory = useCallback((type, name, parentCat1 = '', emoji = '✨') => {
+  const addCategory = useCallback((type, name, parentCat1 = '', emoji = '') => {
     const cleanName = String(name || '').trim();
     if (!cleanName) return;
     mutateState((prev) => {
       const nextTree = { ...(prev.categories[type] || {}) };
       const nextMeta = { ...prev.customCatMeta };
+      const nextSubMeta = { ...(prev.customSubMeta || {}) };
       if (parentCat1 && nextTree[parentCat1]) {
         if (!nextTree[parentCat1].includes(cleanName)) {
           nextTree[parentCat1] = [...nextTree[parentCat1], cleanName];
         }
+        if (emoji) nextSubMeta[`${parentCat1}::${cleanName}`] = emoji;
       } else {
         if (!nextTree[cleanName]) nextTree[cleanName] = [];
         nextMeta[cleanName] = { emoji: emoji || '🏷️', bg: 'rgba(29,99,237,0.13)', color: '#1D63ED' };
@@ -380,6 +412,7 @@ export function CostProvider({ children }) {
         ...prev,
         categories: { ...prev.categories, [type]: nextTree },
         customCatMeta: nextMeta,
+        customSubMeta: nextSubMeta,
       };
     });
   }, [mutateState]);
@@ -420,6 +453,17 @@ export function CostProvider({ children }) {
         nextMeta[cleanNew] = existingMeta;
       }
 
+      const nextSubMeta = { ...(prev.customSubMeta || {}) };
+      if (cleanNew !== oldCat1) {
+        const oldPrefix = `${oldCat1}::`;
+        for (const [k, v] of Object.entries(nextSubMeta)) {
+          if (k.startsWith(oldPrefix)) {
+            delete nextSubMeta[k];
+            nextSubMeta[`${cleanNew}::${k.slice(oldPrefix.length)}`] = v;
+          }
+        }
+      }
+
       const nextTxs = cleanNew === oldCat1
         ? prev.transactions
         : prev.transactions.map((t) => (
@@ -431,29 +475,47 @@ export function CostProvider({ children }) {
         ...prev,
         categories: { ...prev.categories, [type]: nextTree },
         customCatMeta: nextMeta,
+        customSubMeta: nextSubMeta,
         transactions: nextTxs,
       };
     });
     return renamed;
   }, [mutateState]);
 
-  const renameSubCategory = useCallback((type, cat1, oldCat2, newCat2) => {
+  const renameSubCategory = useCallback((type, cat1, oldCat2, newCat2, newEmoji) => {
     const cleanNew = String(newCat2 || '').trim();
-    if (!cat1 || !oldCat2 || !cleanNew || cleanNew === oldCat2) return false;
+    if (!cat1 || !oldCat2 || !cleanNew) return false;
     let updated = false;
     mutateState((prev) => {
       const oldTree = prev.categories[type] || {};
       const subs = oldTree[cat1];
-      if (!Array.isArray(subs) || !subs.includes(oldCat2) || subs.includes(cleanNew)) return prev;
+      if (!Array.isArray(subs) || !subs.includes(oldCat2)) return prev;
+      if (cleanNew !== oldCat2 && subs.includes(cleanNew)) return prev;
 
-      const nextSubs = subs.map((s) => (s === oldCat2 ? cleanNew : s));
-      const nextTxs = prev.transactions.map((t) => (
-        t.type === type && t.cat1 === cat1 && t.cat2 === oldCat2 ? { ...t, cat2: cleanNew } : t
-      ));
+      const nextSubs = cleanNew === oldCat2
+        ? subs
+        : subs.map((s) => (s === oldCat2 ? cleanNew : s));
+      const nextSubMeta = { ...(prev.customSubMeta || {}) };
+      const oldKey = `${cat1}::${oldCat2}`;
+      const newKey = `${cat1}::${cleanNew}`;
+      if (cleanNew !== oldCat2 && oldKey in nextSubMeta) {
+        nextSubMeta[newKey] = nextSubMeta[oldKey];
+        delete nextSubMeta[oldKey];
+      }
+      if (newEmoji) {
+        nextSubMeta[newKey] = newEmoji;
+      }
+
+      const nextTxs = cleanNew === oldCat2
+        ? prev.transactions
+        : prev.transactions.map((t) => (
+          t.type === type && t.cat1 === cat1 && t.cat2 === oldCat2 ? { ...t, cat2: cleanNew } : t
+        ));
       updated = true;
       return {
         ...prev,
         categories: { ...prev.categories, [type]: { ...oldTree, [cat1]: nextSubs } },
+        customSubMeta: nextSubMeta,
         transactions: nextTxs,
       };
     });
@@ -466,12 +528,15 @@ export function CostProvider({ children }) {
       const oldTree = prev.categories[type] || {};
       const subs = oldTree[cat1];
       if (!Array.isArray(subs)) return prev;
+      const nextSubMeta = { ...(prev.customSubMeta || {}) };
+      delete nextSubMeta[`${cat1}::${cat2}`];
       return {
         ...prev,
         categories: {
           ...prev.categories,
           [type]: { ...oldTree, [cat1]: subs.filter((s) => s !== cat2) },
         },
+        customSubMeta: nextSubMeta,
       };
     });
   }, [mutateState]);
@@ -489,6 +554,7 @@ export function CostProvider({ children }) {
         accounts: Array.isArray(d.accounts) && d.accounts.length ? d.accounts : prev.accounts,
         categories: d.categories || prev.categories,
         customCatMeta: d.customCatMeta || prev.customCatMeta,
+        customSubMeta: d.customSubMeta || prev.customSubMeta,
         transactions: Array.isArray(d.transactions) ? d.transactions : [],
         transfers: Array.isArray(d.transfers) ? d.transfers : [],
       }));

@@ -1,14 +1,19 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { Search, X } from 'lucide-react-native';
-import { LedgerDropdownButton, MonthStepper, ProfileAvatarButton, TopBar } from '../components/TopBar';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { FlatList, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ChevronLeft, ChevronRight, Search, X } from 'lucide-react-native';
+import { LedgerDropdownButton, ProfileAvatarButton, TopBar } from '../components/TopBar';
 import NativeSegmentedControl from '../components/NativeSegmentedControl';
+import NativePeriodPicker from '../components/NativePeriodPicker';
+import GlassButton from '../components/GlassButton';
 import EyeToggleButton from '../components/EyeToggleButton';
 import TransactionRow from '../components/TransactionRow';
 import NativeIcon from '../components/NativeIcon';
 import { useTheme } from '../theme/ThemeProvider';
 import { useCost } from '../store/CostContext';
-import { fmtMoney, fmtShort, fmtSignedMoney, formatMonthDay, rawMoney, weekdayCN } from '../utils/format';
+import { getTxLedgers, txInLedger } from '../data/defaults';
+import {
+  currentMonthStr, fmtMoney, fmtShort, fmtSignedMoney, formatMonthDay, rawMoney, shiftMonthStr, weekdayCN,
+} from '../utils/format';
 import { hapticSelection } from '../utils/haptics';
 
 const WEEK_HEADS = ['一', '二', '三', '四', '五', '六', '日'];
@@ -17,44 +22,49 @@ export default function HomeTab({ month, onMonthChange, onOpenProfile, onEditTx 
   const { colors } = useTheme();
   const { state, activeLedger, hideFlags, toggleHide } = useCost();
 
-  const [viewMode, setViewMode] = useState(0); // 0 = 列表, 1 = 日历
+  const [viewMode, setViewMode] = useState(0); // 0 = 列表（全量无切月）, 1 = 日历（按月切换）
   const [query, setQuery] = useState('');
   const [selectedDay, setSelectedDay] = useState('');
 
-  // 按当前账本与月份过滤账单
-  const monthTxs = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return state.transactions
-      .filter((t) => {
-        if (!t.date || !t.date.startsWith(month)) return false;
-        if (activeLedger !== 'all' && t.ledger !== activeLedger) return false;
-        if (viewMode === 0 && q) {
-          const hay = `${t.cat1} ${t.cat2} ${t.note} ${t.account} ${t.ledger}`.toLowerCase();
-          if (!hay.includes(q)) return false;
-        }
-        return true;
-      })
-      .sort((a, b) => `${b.date} ${b.time}`.localeCompare(`${a.date} ${a.time}`));
-  }, [state.transactions, month, activeLedger, query, viewMode]);
+  const curYear = Number(currentMonthStr().slice(0, 4));
+  const [calYear, calMonth] = month.split('-').map(Number);
 
-  const { monthExp, monthInc } = useMemo(() => {
+  // 当前账本全量交易（不受搜索词影响，保证列表上方总收支金额稳定不变）
+  const ledgerAllTxs = useMemo(() => (
+    state.transactions
+      .filter((t) => t.date && txInLedger(t, activeLedger))
+      .sort((a, b) => `${b.date} ${b.time}`.localeCompare(`${a.date} ${a.time}`))
+  ), [state.transactions, activeLedger]);
+
+  // 列表顶部全量汇总（与搜索解耦）
+  const { allExp, allInc } = useMemo(() => {
     let exp = 0;
     let inc = 0;
-    for (const t of monthTxs) {
+    for (const t of ledgerAllTxs) {
       if (!t.includeStats) continue;
       if (t.type === 'income') inc += t.amount;
       else exp += t.amount;
     }
     return {
-      monthExp: Math.round(exp * 100) / 100,
-      monthInc: Math.round(inc * 100) / 100,
+      allExp: Math.round(exp * 100) / 100,
+      allInc: Math.round(inc * 100) / 100,
     };
-  }, [monthTxs]);
+  }, [ledgerAllTxs]);
 
-  // 按日分组
-  const dayGroups = useMemo(() => {
+  // 列表搜索过滤（仅作用于下方记录列表）
+  const listFilteredTxs = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return ledgerAllTxs;
+    return ledgerAllTxs.filter((t) => {
+      const hay = `${t.cat1} ${t.cat2} ${t.note} ${t.account} ${getTxLedgers(t).join(' ')} ${t.date}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }, [ledgerAllTxs, query]);
+
+  // 列表按日分组（全量历史）
+  const allDayGroups = useMemo(() => {
     const map = new Map();
-    for (const t of monthTxs) {
+    for (const t of listFilteredTxs) {
       if (!map.has(t.date)) map.set(t.date, { date: t.date, items: [], exp: 0, inc: 0 });
       const g = map.get(t.date);
       g.items.push(t);
@@ -64,17 +74,34 @@ export default function HomeTab({ month, onMonthChange, onOpenProfile, onEditTx 
       }
     }
     return [...map.values()].sort((a, b) => b.date.localeCompare(a.date));
-  }, [monthTxs]);
+  }, [listFilteredTxs]);
 
-  // 日历网格数据
+  // 日历视图：当月交易与当月汇总
+  const calMonthTxs = useMemo(() => (
+    ledgerAllTxs.filter((t) => t.date.startsWith(month))
+  ), [ledgerAllTxs, month]);
+
+  const { monthExp, monthInc } = useMemo(() => {
+    let exp = 0;
+    let inc = 0;
+    for (const t of calMonthTxs) {
+      if (!t.includeStats) continue;
+      if (t.type === 'income') inc += t.amount;
+      else exp += t.amount;
+    }
+    return {
+      monthExp: Math.round(exp * 100) / 100,
+      monthInc: Math.round(inc * 100) / 100,
+    };
+  }, [calMonthTxs]);
+
   const calendarModel = useMemo(() => {
-    const [y, m] = month.split('-').map(Number);
-    const first = new Date(y, m - 1, 1);
-    const daysInMonth = new Date(y, m, 0).getDate();
-    const leadBlanks = (first.getDay() + 6) % 7; // 周一为首列
+    const first = new Date(calYear, calMonth - 1, 1);
+    const daysInMonth = new Date(calYear, calMonth, 0).getDate();
+    const leadBlanks = (first.getDay() + 6) % 7;
 
     const byDate = {};
-    for (const t of monthTxs) {
+    for (const t of calMonthTxs) {
       if (!byDate[t.date]) byDate[t.date] = { exp: 0, inc: 0, items: [] };
       byDate[t.date].items.push(t);
       if (t.includeStats) {
@@ -91,16 +118,122 @@ export default function HomeTab({ month, onMonthChange, onOpenProfile, onEditTx 
     }
     while (cells.length % 7 !== 0) cells.push(null);
     return { cells, byDate };
-  }, [month, monthTxs]);
+  }, [calYear, calMonth, month, calMonthTxs]);
 
   useEffect(() => {
     if (!selectedDay || !selectedDay.startsWith(month)) {
-      const latestWithTx = dayGroups[0]?.date;
+      const latestWithTx = calMonthTxs[0]?.date;
       setSelectedDay(latestWithTx || `${month}-01`);
     }
-  }, [month, dayGroups, selectedDay]);
+  }, [month, calMonthTxs, selectedDay]);
 
   const selectedDayTxs = calendarModel.byDate[selectedDay]?.items || [];
+
+  const formatDayHeader = useCallback((dateStr) => {
+    const y = Number(dateStr.slice(0, 4));
+    const md = formatMonthDay(dateStr);
+    const wd = weekdayCN(dateStr);
+    return y === curYear ? `${md} ${wd}` : `${y}年${md} ${wd}`;
+  }, [curYear]);
+
+  const renderSummaryCard = (expLabel, incLabel, netLabel, expVal, incVal) => (
+    <View style={[styles.summaryCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+      <View style={styles.summaryTop}>
+        <View style={styles.summaryCol}>
+          <View style={styles.labelWithEye}>
+            <Text style={[styles.summaryLabel, { color: colors.textMuted }]}>{expLabel}</Text>
+            <EyeToggleButton hidden={hideFlags.expense} onPress={() => toggleHide('expense')} size={16} />
+          </View>
+          <Text style={[styles.summaryVal, { color: colors.textStrong }]} numberOfLines={1} adjustsFontSizeToFit>
+            {fmtMoney(expVal, hideFlags.expense)}
+          </Text>
+        </View>
+
+        <View style={[styles.vDivider, { backgroundColor: colors.divider }]} />
+
+        <View style={styles.summaryCol}>
+          <View style={styles.labelWithEye}>
+            <Text style={[styles.summaryLabel, { color: colors.textMuted }]}>{incLabel}</Text>
+            <EyeToggleButton hidden={hideFlags.income} onPress={() => toggleHide('income')} size={16} />
+          </View>
+          <Text style={[styles.summaryVal, { color: colors.green }]} numberOfLines={1} adjustsFontSizeToFit>
+            {fmtMoney(incVal, hideFlags.income)}
+          </Text>
+        </View>
+      </View>
+
+      <View style={[styles.netRow, { borderTopColor: colors.divider }]}>
+        <Text style={[styles.netLabel, { color: colors.textMuted }]}>{netLabel}</Text>
+        <Text style={[styles.netVal, { color: incVal - expVal >= 0 ? colors.green : colors.textSecondary }]}>
+          {fmtSignedMoney(incVal - expVal, hideFlags.expense || hideFlags.income, true)}
+        </Text>
+      </View>
+    </View>
+  );
+
+  const renderDayGroup = useCallback(({ item: group }) => (
+    <View style={styles.daySection}>
+      <View style={styles.dayHead}>
+        <Text style={[styles.dayDate, { color: colors.textSecondary }]}>
+          {formatDayHeader(group.date)}
+        </Text>
+        <View style={styles.dayTotals}>
+          {group.exp > 0 ? (
+            <Text style={[styles.dayTotText, { color: colors.textMuted }]}>支 {rawMoney(group.exp)}</Text>
+          ) : null}
+          {group.inc > 0 ? (
+            <Text style={[styles.dayTotText, { color: colors.green }]}>收 {rawMoney(group.inc)}</Text>
+          ) : null}
+        </View>
+      </View>
+
+      <View style={[styles.listCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+        {group.items.map((item, idx) => (
+          <TransactionRow
+            key={item.id}
+            item={item}
+            customCatMeta={state.customCatMeta}
+            customSubMeta={state.customSubMeta}
+            showLedgerTag={activeLedger === 'all'}
+            isLast={idx === group.items.length - 1}
+            onPress={onEditTx}
+          />
+        ))}
+      </View>
+    </View>
+  ), [colors, formatDayHeader, state.customCatMeta, state.customSubMeta, activeLedger, onEditTx]);
+
+  const listHeader = useMemo(() => (
+    <View>
+      <View style={styles.titleRow}>
+        <Text style={[styles.pageTitle, { color: colors.textStrong }]}>记账</Text>
+      </View>
+
+      {renderSummaryCard('总支出', '总收入', '总结余', allExp, allInc)}
+
+      <View style={[styles.searchBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
+        <NativeIcon name="magnifyingglass" fallback={Search} size={15} color={colors.textMuted} />
+        <TextInput
+          value={query}
+          onChangeText={setQuery}
+          placeholder="搜索备注、分类或账户"
+          placeholderTextColor={colors.textMuted}
+          style={[styles.searchInput, { color: colors.textStrong }]}
+        />
+        {query ? (
+          <Pressable onPress={() => setQuery('')} hitSlop={8}>
+            <NativeIcon name="xmark.circle.fill" fallback={X} size={15} color={colors.textMuted} />
+          </Pressable>
+        ) : null}
+      </View>
+
+      {query.trim().length > 0 ? (
+        <Text style={[styles.searchCount, { color: colors.textMuted }]}>
+          共找到 {listFilteredTxs.length} 笔匹配记录
+        </Text>
+      ) : null}
+    </View>
+  ), [colors, allExp, allInc, hideFlags, query, listFilteredTxs.length]);
 
   return (
     <View style={[styles.root, { backgroundColor: colors.bg }]}>
@@ -117,202 +250,141 @@ export default function HomeTab({ month, onMonthChange, onOpenProfile, onEditTx 
         right={<LedgerDropdownButton />}
       />
 
-      <ScrollView
-        style={styles.scroll}
-        contentContainerStyle={styles.content}
-        showsVerticalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
-      >
-        {/* 标题行 + 月份切换（无冗余笔数副标题） */}
-        <View style={styles.titleRow}>
-          <Text style={[styles.pageTitle, { color: colors.textStrong }]}>记账</Text>
-          <MonthStepper ym={month} onChange={onMonthChange} />
-        </View>
-
-        {/* 纯净实色月度总览卡（支出、收入各自独立隐藏开关，无预算） */}
-        <View style={[styles.summaryCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-          <View style={styles.summaryTop}>
-            <View style={styles.summaryCol}>
-              <View style={styles.labelWithEye}>
-                <Text style={[styles.summaryLabel, { color: colors.textMuted }]}>本月支出</Text>
-                <EyeToggleButton
-                  hidden={hideFlags.expense}
-                  onPress={() => toggleHide('expense')}
-                  size={16}
-                />
-              </View>
-              <Text style={[styles.summaryVal, { color: colors.textStrong }]} numberOfLines={1} adjustsFontSizeToFit>
-                {fmtMoney(monthExp, hideFlags.expense)}
+      {viewMode === 0 ? (
+        <FlatList
+          data={allDayGroups}
+          keyExtractor={(g) => g.date}
+          renderItem={renderDayGroup}
+          ListHeaderComponent={listHeader}
+          ListEmptyComponent={(
+            <View style={[styles.emptyCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+              <Text style={[styles.emptyTitle, { color: colors.textSecondary }]}>
+                {query ? '没有找到匹配的记录' : '暂无账单记录'}
+              </Text>
+              <Text style={[styles.emptySub, { color: colors.textMuted }]}>
+                {query ? '试试其他关键词' : '点击下方语音栏或右下角 + 记一笔'}
               </Text>
             </View>
-
-            <View style={[styles.vDivider, { backgroundColor: colors.divider }]} />
-
-            <View style={styles.summaryCol}>
-              <View style={styles.labelWithEye}>
-                <Text style={[styles.summaryLabel, { color: colors.textMuted }]}>本月收入</Text>
-                <EyeToggleButton
-                  hidden={hideFlags.income}
-                  onPress={() => toggleHide('income')}
-                  size={16}
-                />
-              </View>
-              <Text style={[styles.summaryVal, { color: colors.green }]} numberOfLines={1} adjustsFontSizeToFit>
-                {fmtMoney(monthInc, hideFlags.income)}
-              </Text>
+          )}
+          contentContainerStyle={styles.content}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          initialNumToRender={12}
+          maxToRenderPerBatch={12}
+          windowSize={7}
+          removeClippedSubviews={false}
+        />
+      ) : (
+        <ScrollView
+          style={styles.scroll}
+          contentContainerStyle={styles.content}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+        >
+          {/* 日历专属：印记同款锚定式原生年月选择条 + 左右步进 */}
+          <View style={styles.calHeaderRow}>
+            <NativePeriodPicker
+              mode="month"
+              year={calYear}
+              month={calMonth}
+              onChange={({ year: y, month: m }) => {
+                onMonthChange?.(`${y}-${String(m).padStart(2, '0')}`);
+              }}
+            />
+            <View style={styles.stepBtns}>
+              <GlassButton
+                onPress={() => onMonthChange?.(shiftMonthStr(month, -1))}
+                cornerRadius={16}
+                style={styles.stepCircle}
+                contentStyle={styles.stepCircle}
+              >
+                <NativeIcon name="chevron.left" fallback={ChevronLeft} size={14} color={colors.textStrong} />
+              </GlassButton>
+              <GlassButton
+                onPress={() => onMonthChange?.(shiftMonthStr(month, 1))}
+                cornerRadius={16}
+                style={styles.stepCircle}
+                contentStyle={styles.stepCircle}
+              >
+                <NativeIcon name="chevron.right" fallback={ChevronRight} size={14} color={colors.textStrong} />
+              </GlassButton>
             </View>
           </View>
 
-          <View style={[styles.netRow, { borderTopColor: colors.divider }]}>
-            <Text style={[styles.netLabel, { color: colors.textMuted }]}>月结余</Text>
-            <Text style={[styles.netVal, { color: monthInc - monthExp >= 0 ? colors.green : colors.textSecondary }]}>
-              {fmtSignedMoney(monthInc - monthExp, hideFlags.expense || hideFlags.income, true)}
-            </Text>
-          </View>
-        </View>
+          {renderSummaryCard('本月支出', '本月收入', '月结余', monthExp, monthInc)}
 
-        {viewMode === 0 ? (
-          <>
-            {/* 搜索栏 */}
-            <View style={[styles.searchBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
-              <NativeIcon name="magnifyingglass" fallback={Search} size={15} color={colors.textMuted} />
-              <TextInput
-                value={query}
-                onChangeText={setQuery}
-                placeholder="搜索备注、分类或账户"
-                placeholderTextColor={colors.textMuted}
-                style={[styles.searchInput, { color: colors.textStrong }]}
-              />
-              {query ? (
-                <Pressable onPress={() => setQuery('')} hitSlop={8}>
-                  <NativeIcon name="xmark.circle.fill" fallback={X} size={15} color={colors.textMuted} />
-                </Pressable>
-              ) : null}
+          <View style={[styles.calCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+            <View style={styles.weekRow}>
+              {WEEK_HEADS.map((w) => (
+                <Text key={w} style={[styles.weekLbl, { color: colors.textMuted }]}>{w}</Text>
+              ))}
             </View>
-
-            {/* 按日分组纯净实色记录列表（细项不隐藏，点击可编辑） */}
-            {dayGroups.length === 0 ? (
-              <View style={[styles.emptyCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-                <Text style={[styles.emptyTitle, { color: colors.textSecondary }]}>
-                  {query ? '没有找到匹配的记录' : '本月暂无账单'}
-                </Text>
-                <Text style={[styles.emptySub, { color: colors.textMuted }]}>
-                  {query ? '试试其他关键词' : '点击下方语音栏或右下角 + 记一笔'}
-                </Text>
-              </View>
-            ) : (
-              dayGroups.map((group) => (
-                <View key={group.date} style={styles.daySection}>
-                  <View style={styles.dayHead}>
-                    <Text style={[styles.dayDate, { color: colors.textSecondary }]}>
-                      {formatMonthDay(group.date)} {weekdayCN(group.date)}
+            <View style={styles.calGrid}>
+              {calendarModel.cells.map((cell, idx) => {
+                if (!cell) return <View key={`b_${idx}`} style={styles.calCell} />;
+                const sel = cell.date === selectedDay;
+                return (
+                  <Pressable
+                    key={cell.date}
+                    onPress={() => {
+                      hapticSelection();
+                      setSelectedDay(cell.date);
+                    }}
+                    style={[
+                      styles.calCell,
+                      sel && { backgroundColor: colors.accentSoft, borderColor: colors.accent, borderWidth: 1 },
+                    ]}
+                  >
+                    <Text style={[styles.calDayNum, { color: sel ? colors.accent : colors.textStrong, fontWeight: sel ? '700' : '600' }]}>
+                      {cell.day}
                     </Text>
-                    <View style={styles.dayTotals}>
-                      {group.exp > 0 ? (
-                        <Text style={[styles.dayTotText, { color: colors.textMuted }]}>
-                          支 {rawMoney(group.exp)}
-                        </Text>
-                      ) : null}
-                      {group.inc > 0 ? (
-                        <Text style={[styles.dayTotText, { color: colors.green }]}>
-                          收 {rawMoney(group.inc)}
-                        </Text>
-                      ) : null}
-                    </View>
-                  </View>
-
-                  <View style={[styles.listCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-                    {group.items.map((item, idx) => (
-                      <TransactionRow
-                        key={item.id}
-                        item={item}
-                        customCatMeta={state.customCatMeta}
-                        showLedgerTag={activeLedger === 'all'}
-                        isLast={idx === group.items.length - 1}
-                        onPress={onEditTx}
-                      />
-                    ))}
-                  </View>
-                </View>
-              ))
-            )}
-          </>
-        ) : (
-          <>
-            {/* 月历视图 */}
-            <View style={[styles.calCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-              <View style={styles.weekRow}>
-                {WEEK_HEADS.map((w) => (
-                  <Text key={w} style={[styles.weekLbl, { color: colors.textMuted }]}>{w}</Text>
-                ))}
-              </View>
-              <View style={styles.calGrid}>
-                {calendarModel.cells.map((cell, idx) => {
-                  if (!cell) return <View key={`b_${idx}`} style={styles.calCell} />;
-                  const sel = cell.date === selectedDay;
-                  return (
-                    <Pressable
-                      key={cell.date}
-                      onPress={() => {
-                        hapticSelection();
-                        setSelectedDay(cell.date);
-                      }}
-                      style={[
-                        styles.calCell,
-                        sel && { backgroundColor: colors.accentSoft, borderColor: colors.accent, borderWidth: 1 },
-                      ]}
-                    >
-                      <Text style={[styles.calDayNum, { color: sel ? colors.accent : colors.textStrong, fontWeight: sel ? '700' : '600' }]}>
-                        {cell.day}
+                    {cell.stats?.exp > 0 ? (
+                      <Text style={[styles.calMicro, { color: colors.textSecondary }]} numberOfLines={1}>
+                        -{fmtShort(cell.stats.exp)}
                       </Text>
-                      {cell.stats?.exp > 0 ? (
-                        <Text style={[styles.calMicro, { color: colors.textSecondary }]} numberOfLines={1}>
-                          -{fmtShort(cell.stats.exp)}
-                        </Text>
-                      ) : null}
-                      {cell.stats?.inc > 0 ? (
-                        <Text style={[styles.calMicro, { color: colors.green }]} numberOfLines={1}>
-                          +{fmtShort(cell.stats.inc)}
-                        </Text>
-                      ) : null}
-                    </Pressable>
-                  );
-                })}
-              </View>
+                    ) : null}
+                    {cell.stats?.inc > 0 ? (
+                      <Text style={[styles.calMicro, { color: colors.green }]} numberOfLines={1}>
+                        +{fmtShort(cell.stats.inc)}
+                      </Text>
+                    ) : null}
+                  </Pressable>
+                );
+              })}
             </View>
+          </View>
 
-            {/* 选中日期明细（点击同样可编辑） */}
-            <View style={styles.daySection}>
-              <View style={styles.dayHead}>
-                <Text style={[styles.dayDate, { color: colors.textSecondary }]}>
-                  {formatMonthDay(selectedDay)} {weekdayCN(selectedDay)}
-                </Text>
-                <Text style={[styles.dayTotText, { color: colors.textMuted }]}>
-                  {selectedDayTxs.length} 笔
-                </Text>
-              </View>
-              <View style={[styles.listCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-                {selectedDayTxs.length === 0 ? (
-                  <View style={styles.dayEmpty}>
-                    <Text style={{ fontSize: 13, color: colors.textMuted }}>当日无记录</Text>
-                  </View>
-                ) : (
-                  selectedDayTxs.map((item, idx) => (
-                    <TransactionRow
-                      key={item.id}
-                      item={item}
-                      customCatMeta={state.customCatMeta}
-                      showLedgerTag={activeLedger === 'all'}
-                      isLast={idx === selectedDayTxs.length - 1}
-                      onPress={onEditTx}
-                    />
-                  ))
-                )}
-              </View>
+          <View style={styles.daySection}>
+            <View style={styles.dayHead}>
+              <Text style={[styles.dayDate, { color: colors.textSecondary }]}>
+                {formatMonthDay(selectedDay)} {weekdayCN(selectedDay)}
+              </Text>
+              <Text style={[styles.dayTotText, { color: colors.textMuted }]}>
+                {selectedDayTxs.length} 笔
+              </Text>
             </View>
-          </>
-        )}
-      </ScrollView>
+            <View style={[styles.listCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+              {selectedDayTxs.length === 0 ? (
+                <View style={styles.dayEmpty}>
+                  <Text style={{ fontSize: 13, color: colors.textMuted }}>当日无记录</Text>
+                </View>
+              ) : (
+                selectedDayTxs.map((item, idx) => (
+                  <TransactionRow
+                    key={item.id}
+                    item={item}
+                    customCatMeta={state.customCatMeta}
+                    customSubMeta={state.customSubMeta}
+                    showLedgerTag={activeLedger === 'all'}
+                    isLast={idx === selectedDayTxs.length - 1}
+                    onPress={onEditTx}
+                  />
+                ))
+              )}
+            </View>
+          </View>
+        </ScrollView>
+      )}
     </View>
   );
 }
@@ -339,6 +411,22 @@ const styles = StyleSheet.create({
     fontSize: 28,
     fontWeight: '800',
     letterSpacing: -0.4,
+  },
+  calHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 6,
+    marginBottom: 12,
+  },
+  stepBtns: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  stepCircle: {
+    width: 32,
+    height: 32,
   },
   summaryCard: {
     borderRadius: 20,
@@ -398,12 +486,17 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    marginBottom: 14,
+    marginBottom: 12,
   },
   searchInput: {
     flex: 1,
     fontSize: 14,
     paddingVertical: 0,
+  },
+  searchCount: {
+    fontSize: 12,
+    marginBottom: 10,
+    paddingHorizontal: 4,
   },
   emptyCard: {
     borderRadius: 20,

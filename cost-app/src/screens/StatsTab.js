@@ -1,15 +1,17 @@
 import React, { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { ChevronDown, ChevronRight, ChevronUp } from 'lucide-react-native';
-import { LedgerDropdownButton, MonthStepper, ProfileAvatarButton, TopBar } from '../components/TopBar';
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp } from 'lucide-react-native';
+import { LedgerDropdownButton, ProfileAvatarButton, TopBar } from '../components/TopBar';
 import NativeSegmentedControl from '../components/NativeSegmentedControl';
+import NativePeriodPicker from '../components/NativePeriodPicker';
+import GlassButton from '../components/GlassButton';
 import EyeToggleButton from '../components/EyeToggleButton';
 import { DonutChart } from '../components/Charts';
 import NativeIcon from '../components/NativeIcon';
 import { useTheme } from '../theme/ThemeProvider';
 import { useCost } from '../store/CostContext';
-import { DONUT_COLORS_EXP, DONUT_COLORS_INC, getCategoryMeta } from '../data/defaults';
-import { buildMonthWindow, fmtMoney, fmtShort, fmtSignedMoney, formatMonthDay, rawMoney } from '../utils/format';
+import { DONUT_COLORS_EXP, DONUT_COLORS_INC, getCategoryMeta, txInLedger } from '../data/defaults';
+import { buildMonthWindow, fmtMoney, fmtShort, fmtSignedMoney, formatMonthDay, rawMoney, shiftMonthStr } from '../utils/format';
 import { hapticSelection } from '../utils/haptics';
 
 export default function StatsTab({
@@ -22,36 +24,42 @@ export default function StatsTab({
   const { colors } = useTheme();
   const { state, activeLedger, hideFlags, toggleHide } = useCost();
 
-  const [typeIdx, setTypeIdx] = useState(0); // 0 = 支出, 1 = 收入（无结余 tab）
+  const [typeIdx, setTypeIdx] = useState(0); // 0 = 支出, 1 = 收入
+  const [periodIdx, setPeriodIdx] = useState(0); // 0 = 按月, 1 = 按年
   const [expandRank, setExpandRank] = useState(false);
 
   const statsType = typeIdx === 1 ? 'income' : 'expense';
+  const periodMode = periodIdx === 1 ? 'year' : 'month';
   const isExp = statsType === 'expense';
+  const isYear = periodMode === 'year';
   const palette = isExp ? DONUT_COLORS_EXP : DONUT_COLORS_INC;
   const barColor = isExp ? colors.accent : colors.green;
 
+  const [curYear, curMonth] = month.split('-').map(Number);
+  const periodPrefix = isYear ? String(curYear) : month;
+
   const ledgerTxs = useMemo(() => (
-    state.transactions.filter((t) => t.includeStats && (activeLedger === 'all' || t.ledger === activeLedger))
+    state.transactions.filter((t) => t.includeStats && txInLedger(t, activeLedger))
   ), [state.transactions, activeLedger]);
 
-  const { monthExp, monthInc, curTxs } = useMemo(() => {
+  const { periodExp, periodInc, curTxs } = useMemo(() => {
     let exp = 0;
     let inc = 0;
     const filtered = [];
     for (const t of ledgerTxs) {
-      if (!t.date?.startsWith(month)) continue;
+      if (!t.date?.startsWith(periodPrefix)) continue;
       if (t.type === 'income') inc += t.amount;
       else exp += t.amount;
       if (t.type === statsType) filtered.push(t);
     }
     return {
-      monthExp: Math.round(exp * 100) / 100,
-      monthInc: Math.round(inc * 100) / 100,
+      periodExp: Math.round(exp * 100) / 100,
+      periodInc: Math.round(inc * 100) / 100,
       curTxs: filtered,
     };
-  }, [ledgerTxs, month, statsType]);
+  }, [ledgerTxs, periodPrefix, statsType]);
 
-  const curTotal = isExp ? monthExp : monthInc;
+  const curTotal = isExp ? periodExp : periodInc;
 
   // 一级分类汇总
   const catGroups = useMemo(() => {
@@ -72,9 +80,11 @@ export default function StatsTab({
   ), [curTxs]);
   const visibleRank = expandRank ? topRanking : topRanking.slice(0, 5);
 
-  // 近 11 个月柱状趋势
+  // 趋势柱状图：月模式显示近 11 个月，年模式显示全年 1~12 月
   const trendBars = useMemo(() => {
-    const months = buildMonthWindow(month, 11);
+    const months = isYear
+      ? Array.from({ length: 12 }, (_, i) => `${curYear}-${String(i + 1).padStart(2, '0')}`)
+      : buildMonthWindow(month, 11);
     const sums = Object.fromEntries(months.map((m) => [m, 0]));
     for (const t of ledgerTxs) {
       if (t.type !== statsType || !t.date) continue;
@@ -88,7 +98,16 @@ export default function StatsTab({
       sum: sums[ym],
       ratio: sums[ym] / maxV,
     }));
-  }, [ledgerTxs, month, statsType]);
+  }, [ledgerTxs, isYear, curYear, month, statsType]);
+
+  const stepPeriod = (delta) => {
+    if (isYear) {
+      const nextY = curYear + delta;
+      onMonthChange?.(`${nextY}-${String(curMonth).padStart(2, '0')}`);
+    } else {
+      onMonthChange?.(shiftMonthStr(month, delta));
+    }
+  };
 
   return (
     <View style={[styles.root, { backgroundColor: colors.bg }]}>
@@ -109,9 +128,33 @@ export default function StatsTab({
       />
 
       <ScrollView style={styles.scroll} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        <View style={styles.titleRow}>
-          <Text style={[styles.pageTitle, { color: colors.textStrong }]}>统计</Text>
-          <MonthStepper ym={month} onChange={onMonthChange} />
+        {/* 印记同款原生年月/年份滚轮选择条 + 月/年切换 + 左右步进 */}
+        <View style={styles.periodBar}>
+          <NativePeriodPicker
+            mode={periodMode}
+            year={curYear}
+            month={curMonth}
+            onChange={({ year: y, month: m }) => {
+              onMonthChange?.(`${y}-${String(m).padStart(2, '0')}`);
+            }}
+          />
+          <View style={styles.periodRight}>
+            <NativeSegmentedControl
+              segments={['月', '年']}
+              selectedIndex={periodIdx}
+              onChange={(i) => {
+                setPeriodIdx(i);
+                setExpandRank(false);
+              }}
+              style={{ width: 78 }}
+            />
+            <GlassButton onPress={() => stepPeriod(-1)} cornerRadius={15} style={styles.stepCircle} contentStyle={styles.stepCircle}>
+              <NativeIcon name="chevron.left" fallback={ChevronLeft} size={13.5} color={colors.textStrong} />
+            </GlassButton>
+            <GlassButton onPress={() => stepPeriod(1)} cornerRadius={15} style={styles.stepCircle} contentStyle={styles.stepCircle}>
+              <NativeIcon name="chevron.right" fallback={ChevronRight} size={13.5} color={colors.textStrong} />
+            </GlassButton>
+          </View>
         </View>
 
         {/* 三列总览卡：支出/收入各自独立隐藏按钮 */}
@@ -119,11 +162,11 @@ export default function StatsTab({
           <View style={styles.sumGrid3}>
             <View style={styles.sumCell}>
               <View style={styles.cellHead}>
-                <Text style={[styles.cellLbl, { color: colors.textMuted }]}>支出</Text>
+                <Text style={[styles.cellLbl, { color: colors.textMuted }]}>{isYear ? '年支出' : '支出'}</Text>
                 <EyeToggleButton hidden={hideFlags.expense} onPress={() => toggleHide('expense')} size={15} />
               </View>
               <Text style={[styles.cellVal, { color: colors.accent }]} numberOfLines={1} adjustsFontSizeToFit>
-                {fmtMoney(monthExp, hideFlags.expense)}
+                {fmtMoney(periodExp, hideFlags.expense)}
               </Text>
             </View>
 
@@ -131,11 +174,11 @@ export default function StatsTab({
 
             <View style={styles.sumCell}>
               <View style={styles.cellHead}>
-                <Text style={[styles.cellLbl, { color: colors.textMuted }]}>收入</Text>
+                <Text style={[styles.cellLbl, { color: colors.textMuted }]}>{isYear ? '年收入' : '收入'}</Text>
                 <EyeToggleButton hidden={hideFlags.income} onPress={() => toggleHide('income')} size={15} />
               </View>
               <Text style={[styles.cellVal, { color: colors.orange }]} numberOfLines={1} adjustsFontSizeToFit>
-                {fmtMoney(monthInc, hideFlags.income)}
+                {fmtMoney(periodInc, hideFlags.income)}
               </Text>
             </View>
 
@@ -143,14 +186,14 @@ export default function StatsTab({
 
             <View style={styles.sumCell}>
               <View style={styles.cellHead}>
-                <Text style={[styles.cellLbl, { color: colors.textMuted }]}>结余</Text>
+                <Text style={[styles.cellLbl, { color: colors.textMuted }]}>{isYear ? '年结余' : '结余'}</Text>
               </View>
               <Text
-                style={[styles.cellVal, { color: monthInc - monthExp >= 0 ? colors.green : colors.danger }]}
+                style={[styles.cellVal, { color: periodInc - periodExp >= 0 ? colors.green : colors.danger }]}
                 numberOfLines={1}
                 adjustsFontSizeToFit
               >
-                {fmtSignedMoney(monthInc - monthExp, hideFlags.expense || hideFlags.income)}
+                {fmtSignedMoney(periodInc - periodExp, hideFlags.expense || hideFlags.income)}
               </Text>
             </View>
           </View>
@@ -164,25 +207,31 @@ export default function StatsTab({
           <DonutChart
             items={catGroups}
             total={curTotal}
-            centerLabel={isExp ? '本月支出' : '本月收入'}
+            centerLabel={isYear ? (isExp ? '本年支出' : '本年收入') : (isExp ? '本月支出' : '本月收入')}
             hideTotal={isExp ? hideFlags.expense : hideFlags.income}
             palette={palette}
           />
 
           {catGroups.length === 0 ? (
-            <Text style={[styles.emptyTip, { color: colors.textMuted }]}>本月暂无数据</Text>
+            <Text style={[styles.emptyTip, { color: colors.textMuted }]}>{isYear ? '本年暂无数据' : '本月暂无数据'}</Text>
           ) : (
             <View style={styles.catList}>
               {catGroups.map((row, idx) => {
                 const pct = curTotal > 0 ? (row.sum / curTotal) * 100 : 0;
-                const meta = getCategoryMeta(row.label, '', state.customCatMeta);
+                const meta = getCategoryMeta(row.label, '', state.customCatMeta, state.customSubMeta);
                 const col = palette[idx % palette.length];
                 return (
                   <Pressable
                     key={row.label}
                     onPress={() => {
                       hapticSelection();
-                      onOpenCategoryDetail?.({ cat1: row.label, statsType, statsMonth: month });
+                      onOpenCategoryDetail?.({
+                        cat1: row.label,
+                        statsType,
+                        statsMonth: month,
+                        statsPeriod: periodPrefix,
+                        periodMode,
+                      });
                     }}
                     style={({ pressed }) => [
                       styles.catRow,
@@ -220,12 +269,12 @@ export default function StatsTab({
             {isExp ? '单笔支出排行' : '单笔收入排行'}
           </Text>
           {visibleRank.length === 0 ? (
-            <Text style={[styles.emptyTip, { color: colors.textMuted }]}>本月暂无记录</Text>
+            <Text style={[styles.emptyTip, { color: colors.textMuted }]}>{isYear ? '本年暂无记录' : '本月暂无记录'}</Text>
           ) : (
             <>
               <View style={styles.rankList}>
                 {visibleRank.map((item, idx) => {
-                  const meta = getCategoryMeta(item.cat1, item.cat2, state.customCatMeta);
+                  const meta = getCategoryMeta(item.cat1, item.cat2, state.customCatMeta, state.customSubMeta);
                   const title = item.cat2 ? `${item.cat1}-${item.cat2}` : item.cat1;
                   const sub = item.note
                     ? `${formatMonthDay(item.date)} · ${item.note}`
@@ -285,26 +334,30 @@ export default function StatsTab({
           )}
         </View>
 
-        {/* 月度柱状趋势（点击柱子切换月份） */}
+        {/* 月度柱状趋势（年模式展示全年 1~12 月，点击任意月柱切换到该月） */}
         <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
           <Text style={[styles.cardTitle, { color: colors.textStrong }]}>
-            {isExp ? '月度支出趋势' : '月度收入趋势'}
+            {isYear
+              ? (isExp ? `${curYear}年各月支出` : `${curYear}年各月收入`)
+              : (isExp ? '月度支出趋势' : '月度收入趋势')}
           </Text>
           <View style={styles.barsWrap}>
             {trendBars.map((b) => {
-              const active = b.ym === month;
-              const h = Math.max(4, Math.round(b.ratio * 84));
+              const active = !isYear && b.ym === month;
+              const hasData = b.sum > 0;
+              const h = hasData ? Math.max(5, Math.round(b.ratio * 84)) : 4;
               return (
                 <Pressable
                   key={b.ym}
                   onPress={() => {
                     hapticSelection();
                     onMonthChange?.(b.ym);
+                    if (isYear) setPeriodIdx(0);
                   }}
                   style={styles.barCol}
                 >
                   <Text style={[styles.barTopVal, { color: active ? barColor : colors.textMuted }]} numberOfLines={1}>
-                    {b.sum > 0 && active ? fmtShort(b.sum) : ''}
+                    {hasData && (active || isYear) ? fmtShort(b.sum) : ''}
                   </Text>
                   <View style={styles.barTrackVert}>
                     <View
@@ -312,8 +365,8 @@ export default function StatsTab({
                         styles.barRect,
                         {
                           height: h,
-                          backgroundColor: active ? barColor : colors.fillStrong,
-                          opacity: active ? 1 : 0.72,
+                          backgroundColor: (active || (isYear && hasData)) ? barColor : colors.fillStrong,
+                          opacity: active ? 1 : (isYear && hasData ? 0.82 : 0.55),
                         },
                       ]}
                     />
@@ -343,16 +396,20 @@ const styles = StyleSheet.create({
     paddingBottom: 108,
     gap: 12,
   },
-  titleRow: {
+  periodBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginTop: 4,
+    marginTop: 6,
   },
-  pageTitle: {
-    fontSize: 28,
-    fontWeight: '800',
-    letterSpacing: -0.4,
+  periodRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  stepCircle: {
+    width: 30,
+    height: 30,
   },
   card: {
     borderRadius: 20,
@@ -521,7 +578,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   barTopVal: {
-    fontSize: 9.5,
+    fontSize: 9,
     height: 14,
     fontWeight: '600',
     fontVariant: ['tabular-nums'],
@@ -532,11 +589,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   barRect: {
-    width: 14,
+    width: 13,
     borderRadius: 6,
   },
   barLbl: {
-    fontSize: 10,
+    fontSize: 9.5,
     marginTop: 5,
   },
 });

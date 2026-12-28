@@ -22,6 +22,7 @@ if (Platform.OS === 'ios') {
 export default function NativeMenuButton({
   items = [],
   menuTitle = '',
+  multiSelect = false,
   onSelect,
   cornerRadius = 17,
   style,
@@ -49,6 +50,8 @@ export default function NativeMenuButton({
           itemsJson={itemsJson}
           menuTitle={menuTitle}
           isDark={isDark}
+          cornerRadius={cornerRadius}
+          multiSelect={multiSelect}
           onSelect={(e) => {
             const id = e?.nativeEvent?.id;
             if (id !== undefined) {
@@ -56,7 +59,7 @@ export default function NativeMenuButton({
               onSelect?.(id);
             }
           }}
-          style={StyleSheet.absoluteFill}
+          style={[StyleSheet.absoluteFill, { borderRadius: cornerRadius }]}
         />
       </View>
     );
@@ -93,7 +96,7 @@ export default function NativeMenuButton({
                 <Pressable
                   key={item.id}
                   onPress={() => {
-                    setFallbackOpen(false);
+                    if (!multiSelect) setFallbackOpen(false);
                     onSelect?.(item.id);
                   }}
                   style={({ pressed }) => [

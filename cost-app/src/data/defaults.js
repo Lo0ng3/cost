@@ -78,8 +78,46 @@ export const LEDGER_COLORS = ['#1D63ED', '#109B6A', '#8B5CF6', '#EA7A2E', '#DC4C
 export const DONUT_COLORS_EXP = ['#1D63ED', '#4A82F2', '#709FF6', '#94B9F9', '#B6D0FB', '#CFE0FD', '#E1ECFE'];
 export const DONUT_COLORS_INC = ['#109B6A', '#2EB585', '#55C89E', '#80D8B8', '#A9E6D0', '#CBEFE2'];
 
-export function getCategoryMeta(cat1, cat2 = '', customMeta = {}) {
-  const base = customMeta?.[cat1] || CAT_META[cat1] || { emoji: '🏷️', bg: 'rgba(29,99,237,0.13)', color: '#1D63ED' };
-  if (cat2 && SUB_EMOJI[cat2]) return { ...base, emoji: SUB_EMOJI[cat2] };
+export const EMOJI_PALETTE = [
+  '🏷️', '🍜', '🍔', '☕', '🧋', '🥤', '🍇', '🍰', '🍲', '🍪',
+  '🚕', '🚇', '🚄', '✈️', '🛍️', '👟', '💻', '🧴', '💈', '🏠',
+  '📱', '💡', '🧹', '🎬', '🎟️', '🎮', '🏖️', '📚', '🎓', '💊',
+  '🩺', '🌿', '🧧', '💳', '🐾', '🎁', '💼', '📈', '✨', '🧾',
+];
+
+export function getSubEmoji(cat1, cat2, customCatMeta = {}, customSubMeta = {}) {
+  if (cat2) {
+    const scoped = customSubMeta?.[`${cat1}::${cat2}`];
+    if (scoped) return scoped;
+    if (customSubMeta?.[cat2]) return customSubMeta[cat2];
+    if (SUB_EMOJI[cat2]) return SUB_EMOJI[cat2];
+  }
+  const base = customCatMeta?.[cat1] || CAT_META[cat1];
+  return base?.emoji || '🏷️';
+}
+
+export function getCategoryMeta(cat1, cat2 = '', customCatMeta = {}, customSubMeta = {}) {
+  const base = customCatMeta?.[cat1] || CAT_META[cat1] || { emoji: '🏷️', bg: 'rgba(29,99,237,0.13)', color: '#1D63ED' };
+  if (cat2) {
+    return { ...base, emoji: getSubEmoji(cat1, cat2, customCatMeta, customSubMeta) };
+  }
   return base;
+}
+
+// 统一获取一笔账单归属的全部账本列表（兼容旧数据单 ledger 字段与新版多账本 ledgers 数组）
+export function getTxLedgers(tx) {
+  if (Array.isArray(tx?.ledgers) && tx.ledgers.length > 0) {
+    return tx.ledgers;
+  }
+  return [tx?.ledger || '总账本'];
+}
+
+export function txInLedger(tx, activeLedger) {
+  if (!activeLedger || activeLedger === 'all') return true;
+  return getTxLedgers(tx).includes(activeLedger);
+}
+
+export function formatLedgerPillLabel(ledgers) {
+  const list = Array.isArray(ledgers) && ledgers.length ? ledgers : ['总账本'];
+  return list.length === 1 ? list[0] : `${list[0]} +${list.length - 1}`;
 }

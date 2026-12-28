@@ -6,6 +6,7 @@ import NativeMenuButton from './NativeMenuButton';
 import NativeIcon from './NativeIcon';
 import { useTheme } from '../theme/ThemeProvider';
 import { useCost } from '../store/CostContext';
+import { formatLedgerPillLabel, getTxLedgers } from '../data/defaults';
 import { hapticSuccess } from '../utils/haptics';
 
 export function TxEditSheet({ transaction, onClose }) {
@@ -16,7 +17,7 @@ export function TxEditSheet({ transaction, onClose }) {
   const [cat1, setCat1] = useState('');
   const [cat2, setCat2] = useState('');
   const [account, setAccount] = useState('');
-  const [ledger, setLedger] = useState('总账本');
+  const [ledgers, setLedgers] = useState(['总账本']);
   const [date, setDate] = useState('');
   const [note, setNote] = useState('');
   const [includeStats, setIncludeStats] = useState(true);
@@ -27,11 +28,18 @@ export function TxEditSheet({ transaction, onClose }) {
     setCat1(transaction.cat1 || '');
     setCat2(transaction.cat2 || '');
     setAccount(transaction.account || '');
-    setLedger(transaction.ledger || '总账本');
+    setLedgers(getTxLedgers(transaction));
     setDate(transaction.date || '');
     setNote(transaction.note || '');
     setIncludeStats(transaction.includeStats !== false);
   }, [transaction]);
+
+  const toggleLedger = (id) => {
+    setLedgers((prev) => {
+      if (prev.includes(id)) return prev.length > 1 ? prev.filter((x) => x !== id) : prev;
+      return [...prev, id];
+    });
+  };
 
   const type = transaction?.type || 'expense';
   const catNames = Object.keys(state.categories[type] || {});
@@ -48,7 +56,8 @@ export function TxEditSheet({ transaction, onClose }) {
       cat1,
       cat2,
       account,
-      ledger,
+      ledger: ledgers[0] || '总账本',
+      ledgers,
       date: date.trim() || transaction.date,
       note: note.trim(),
       includeStats,
@@ -140,14 +149,16 @@ export function TxEditSheet({ transaction, onClose }) {
             </NativeMenuButton>
           </View>
           <View style={styles.col}>
-            <Text style={[styles.lbl, { color: colors.textMuted }]}>账本</Text>
+            <Text style={[styles.lbl, { color: colors.textMuted }]}>账本（可多选）</Text>
             <NativeMenuButton
-              items={state.ledgers.map((l) => ({ id: l.id, title: l.name, selected: ledger === l.id }))}
-              onSelect={setLedger}
+              items={state.ledgers.map((l) => ({ id: l.id, title: l.name, symbol: 'book.closed', selected: ledgers.includes(l.id) }))}
+              menuTitle="归属账本（可多选）"
+              multiSelect
+              onSelect={toggleLedger}
               cornerRadius={12}
               style={styles.menuBtn}
             >
-              <Text style={[styles.menuText, { color: colors.textStrong }]} numberOfLines={1}>{ledger}</Text>
+              <Text style={[styles.menuText, { color: colors.textStrong }]} numberOfLines={1}>{formatLedgerPillLabel(ledgers)}</Text>
               <NativeIcon name="chevron.down" fallback={ChevronDown} size={13} color={colors.textMuted} />
             </NativeMenuButton>
           </View>

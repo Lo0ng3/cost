@@ -10,54 +10,56 @@ import TransactionRow from '../components/TransactionRow';
 import { TxEditSheet } from '../components/TxEditSheet';
 import { useTheme } from '../theme/ThemeProvider';
 import { useCost } from '../store/CostContext';
-import { DONUT_COLORS_EXP, DONUT_COLORS_INC, getCategoryMeta } from '../data/defaults';
+import { DONUT_COLORS_EXP, DONUT_COLORS_INC, getCategoryMeta, txInLedger } from '../data/defaults';
 import { rawMoney } from '../utils/format';
 import { hapticSelection } from '../utils/haptics';
 
-// 统计二级下钻页（对齐参考图 4）：展示一级分类下的二级分类构成 + 每日趋势 + 一键查看一级下全部交易
+// 统计二级下钻页：同时支持按月（YYYY-MM）与按年（YYYY）查看二级分类构成 + 每日/各月趋势 + 全部交易
 export default function CategoryDetailScreen({ route, navigation }) {
   const { colors } = useTheme();
   const { state, activeLedger } = useCost();
 
   const statsType = route.params?.statsType || 'expense';
+  const periodMode = route.params?.periodMode || 'month';
+  const isYear = periodMode === 'year';
   const statsMonth = route.params?.statsMonth || '2026-12';
+  const statsPeriod = route.params?.statsPeriod || (isYear ? statsMonth.slice(0, 4) : statsMonth);
+
   const [cat1, setCat1] = useState(route.params?.cat1 || '餐饮');
-  const [selectedDay, setSelectedDay] = useState(null);
+  const [selectedSlot, setSelectedSlot] = useState(1);
   const [editingTx, setEditingTx] = useState(null);
 
   const isExp = statsType === 'expense';
   const palette = isExp ? DONUT_COLORS_EXP : DONUT_COLORS_INC;
   const barColor = isExp ? colors.accent : colors.green;
 
-  const monthTypeTxs = useMemo(() => (
+  const periodTypeTxs = useMemo(() => (
     state.transactions.filter((t) => (
       t.includeStats
       && t.type === statsType
-      && t.date?.startsWith(statsMonth)
-      && (activeLedger === 'all' || t.ledger === activeLedger)
+      && t.date?.startsWith(statsPeriod)
+      && txInLedger(t, activeLedger)
     ))
-  ), [state.transactions, statsType, statsMonth, activeLedger]);
+  ), [state.transactions, statsType, statsPeriod, activeLedger]);
 
-  // 当月有记录的所有一级分类（供顶部居中下拉切换）
   const availableCat1s = useMemo(() => {
     const map = new Map();
-    for (const t of monthTypeTxs) {
+    for (const t of periodTypeTxs) {
       const k = t.cat1 || (isExp ? '其他支出' : '其他收入');
       map.set(k, (map.get(k) || 0) + t.amount);
     }
     if (!map.has(cat1)) map.set(cat1, 0);
     return [...map.entries()].sort((a, b) => b[1] - a[1]).map(([name]) => name);
-  }, [monthTypeTxs, cat1, isExp]);
+  }, [periodTypeTxs, cat1, isExp]);
 
   const catTxs = useMemo(() => (
-    monthTypeTxs.filter((t) => t.cat1 === cat1)
-  ), [monthTypeTxs, cat1]);
+    periodTypeTxs.filter((t) => t.cat1 === cat1)
+  ), [periodTypeTxs, cat1]);
 
   const total = useMemo(() => (
     Math.round(catTxs.reduce((s, t) => s + t.amount, 0) * 100) / 100
   ), [catTxs]);
 
-  // 按二级分类聚合（无二级归入「其他」）
   const subGroups = useMemo(() => {
     const map = new Map();
     for (const t of catTxs) {
@@ -71,33 +73,55 @@ export default function CategoryDetailScreen({ route, navigation }) {
     return [...map.values()].sort((a, b) => b.sum - a.sum);
   }, [catTxs]);
 
-  // 每日趋势数据
-  const dailyModel = useMemo(() => {
-    const [y, m] = statsMonth.split('-').map(Number);
+  // 趋势槽：年模式为 1~12 月，月模式为 1~当月天数
+  const trendModel = useMemo(() => {
+    if (isYear) {
+      const slots = Array.from({ length: 12 }, (_, i) => ({
+        idx: i + 1,
+        key: `${statsPeriod}-${String(i + 1).padStart(2, '0')}`,
+        pillLabel: `${statsPeriod}年${i + 1}月`,
+        axisLabel: `${i + 1}月`,
+        sum: 0,
+        items: [],
+      }));
+      for (const t of catTxs) {
+        const m = Number(t.date.slice(5, 7));
+        if (m >= 1 && m <= 12) {
+          slots[m - 1].sum = Math.round((slots[m - 1].sum + t.amount) * 100) / 100;
+          slots[m - 1].items.push(t);
+        }
+      }
+      const maxV = Math.max(...slots.map((s) => s.sum), 1);
+      return { slots, maxV };
+    }
+
+    const [y, m] = statsPeriod.split('-').map(Number);
     const daysInMonth = new Date(y, m, 0).getDate();
-    const byDay = Array.from({ length: daysInMonth }, (_, i) => ({
-      day: i + 1,
-      date: `${statsMonth}-${String(i + 1).padStart(2, '0')}`,
+    const slots = Array.from({ length: daysInMonth }, (_, i) => ({
+      idx: i + 1,
+      key: `${statsPeriod}-${String(i + 1).padStart(2, '0')}`,
+      pillLabel: `${i + 1}/${m}`,
+      axisLabel: `${i + 1}日`,
       sum: 0,
       items: [],
     }));
     for (const t of catTxs) {
       const d = Number(t.date.slice(8, 10));
       if (d >= 1 && d <= daysInMonth) {
-        byDay[d - 1].sum = Math.round((byDay[d - 1].sum + t.amount) * 100) / 100;
-        byDay[d - 1].items.push(t);
+        slots[d - 1].sum = Math.round((slots[d - 1].sum + t.amount) * 100) / 100;
+        slots[d - 1].items.push(t);
       }
     }
-    const maxV = Math.max(...byDay.map((d) => d.sum), 1);
-    return { byDay, maxV, monthNum: m };
-  }, [catTxs, statsMonth]);
+    const maxV = Math.max(...slots.map((s) => s.sum), 1);
+    return { slots, maxV };
+  }, [catTxs, isYear, statsPeriod]);
 
   useEffect(() => {
-    const highest = [...dailyModel.byDay].sort((a, b) => b.sum - a.sum)[0];
-    setSelectedDay(highest && highest.sum > 0 ? highest.day : 1);
-  }, [cat1, statsMonth, dailyModel.byDay]);
+    const highest = [...trendModel.slots].sort((a, b) => b.sum - a.sum)[0];
+    setSelectedSlot(highest && highest.sum > 0 ? highest.idx : 1);
+  }, [cat1, statsPeriod, trendModel.slots]);
 
-  const activeDayEntry = dailyModel.byDay[(selectedDay || 1) - 1] || dailyModel.byDay[0];
+  const activeSlot = trendModel.slots[(selectedSlot || 1) - 1] || trendModel.slots[0];
 
   const openTxsScreen = (cat2Filter = '__all__') => {
     navigation.navigate('CategoryTxs', {
@@ -105,6 +129,8 @@ export default function CategoryDetailScreen({ route, navigation }) {
       cat2: cat2Filter,
       statsType,
       statsMonth,
+      statsPeriod,
+      periodMode,
     });
   };
 
@@ -135,7 +161,6 @@ export default function CategoryDetailScreen({ route, navigation }) {
       />
 
       <ScrollView style={styles.scroll} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        {/* 二级分类构成卡 */}
         <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
           <View style={styles.cardHead}>
             <Text style={[styles.cardTitle, { color: colors.textStrong }]}>
@@ -156,7 +181,7 @@ export default function CategoryDetailScreen({ route, navigation }) {
           <DonutChart
             items={subGroups}
             total={total}
-            centerLabel={isExp ? '本月支出' : '本月收入'}
+            centerLabel={isYear ? (isExp ? '本年支出' : '本年收入') : (isExp ? '本月支出' : '本月收入')}
             hideTotal={false}
             palette={palette}
           />
@@ -164,7 +189,7 @@ export default function CategoryDetailScreen({ route, navigation }) {
           <View style={styles.subList}>
             {subGroups.map((row, idx) => {
               const pct = total > 0 ? (row.sum / total) * 100 : 0;
-              const meta = getCategoryMeta(cat1, row.rawCat2, state.customCatMeta);
+              const meta = getCategoryMeta(cat1, row.rawCat2, state.customCatMeta, state.customSubMeta);
               const col = palette[idx % palette.length];
               return (
                 <Pressable
@@ -202,34 +227,35 @@ export default function CategoryDetailScreen({ route, navigation }) {
           </View>
         </View>
 
-        {/* 每日趋势卡 */}
         <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
           <Text style={[styles.cardTitle, { color: colors.textStrong }]}>
-            {isExp ? '每日支出趋势' : '每日收入趋势'}
+            {isYear
+              ? (isExp ? '各月支出趋势' : '各月收入趋势')
+              : (isExp ? '每日支出趋势' : '每日收入趋势')}
           </Text>
 
-          {activeDayEntry ? (
+          {activeSlot ? (
             <Pressable
               onPress={() => openTxsScreen('__all__')}
               style={[styles.dayPill, { backgroundColor: colors.sunken }]}
             >
               <Text style={[styles.dayPillText, { color: colors.textStrong }]}>
-                {activeDayEntry.day}/{dailyModel.monthNum} {isExp ? '支出' : '收入'} {rawMoney(activeDayEntry.sum)}
+                {activeSlot.pillLabel} {isExp ? '支出' : '收入'} {rawMoney(activeSlot.sum)}
               </Text>
               <NativeIcon name="chevron.right" fallback={ChevronRight} size={12} color={colors.textMuted} />
             </Pressable>
           ) : null}
 
           <View style={styles.dailyBars}>
-            {dailyModel.byDay.map((d) => {
-              const active = d.day === selectedDay;
-              const h = d.sum > 0 ? Math.max(5, Math.round((d.sum / dailyModel.maxV) * 78)) : 3;
+            {trendModel.slots.map((slot) => {
+              const active = slot.idx === selectedSlot;
+              const h = slot.sum > 0 ? Math.max(5, Math.round((slot.sum / trendModel.maxV) * 78)) : 3;
               return (
                 <Pressable
-                  key={d.date}
+                  key={slot.key}
                   onPress={() => {
                     hapticSelection();
-                    setSelectedDay(d.day);
+                    setSelectedSlot(slot.idx);
                   }}
                   style={styles.dailyCol}
                 >
@@ -239,7 +265,7 @@ export default function CategoryDetailScreen({ route, navigation }) {
                         styles.dailyBarFill,
                         {
                           height: h,
-                          backgroundColor: d.sum > 0 ? barColor : 'transparent',
+                          backgroundColor: slot.sum > 0 ? barColor : 'transparent',
                           opacity: active ? 1 : 0.45,
                         },
                       ]}
@@ -250,19 +276,20 @@ export default function CategoryDetailScreen({ route, navigation }) {
             })}
           </View>
           <View style={styles.dailyAxis}>
-            <Text style={[styles.axisText, { color: colors.textMuted }]}>1日</Text>
-            <Text style={[styles.axisText, { color: colors.textMuted }]}>15日</Text>
-            <Text style={[styles.axisText, { color: colors.textMuted }]}>{dailyModel.byDay.length}日</Text>
+            <Text style={[styles.axisText, { color: colors.textMuted }]}>{isYear ? '1月' : '1日'}</Text>
+            <Text style={[styles.axisText, { color: colors.textMuted }]}>{isYear ? '6月' : '15日'}</Text>
+            <Text style={[styles.axisText, { color: colors.textMuted }]}>{isYear ? '12月' : `${trendModel.slots.length}日`}</Text>
           </View>
 
-          {activeDayEntry?.items?.length > 0 ? (
+          {activeSlot?.items?.length > 0 ? (
             <View style={[styles.dayTxsBox, { borderTopColor: colors.divider }]}>
-              {activeDayEntry.items.map((tx, idx) => (
+              {activeSlot.items.map((tx, idx) => (
                 <TransactionRow
                   key={tx.id}
                   item={tx}
                   customCatMeta={state.customCatMeta}
-                  isLast={idx === activeDayEntry.items.length - 1}
+                  customSubMeta={state.customSubMeta}
+                  isLast={idx === activeSlot.items.length - 1}
                   onPress={setEditingTx}
                 />
               ))}

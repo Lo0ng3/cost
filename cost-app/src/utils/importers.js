@@ -125,6 +125,7 @@ export function parseKapiWorkbook(workbook) {
         account,
         includeStats,
         ledger,
+        ledgers: [ledger],
         note,
       });
     }
@@ -281,6 +282,7 @@ export function parseWechatOrAlipayWorkbook(workbook, source) {
       account: acc,
       includeStats: true,
       ledger: '总账本',
+      ledgers: ['总账本'],
       note,
     });
   }

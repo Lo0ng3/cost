@@ -136,6 +136,34 @@ public class CostNativeModule: Module {
       Prop("isDark") { (view: NativeMenuButtonView, value: Bool) in
         view.setIsDark(value)
       }
+      Prop("cornerRadius") { (view: NativeMenuButtonView, value: Double) in
+        view.setCornerRadius(value)
+      }
+      Prop("multiSelect") { (view: NativeMenuButtonView, value: Bool) in
+        view.setMultiSelect(value)
+      }
+    }
+
+    View(NativeMonthPickerView.self) {
+      Events("onChange")
+      Prop("mode") { (view: NativeMonthPickerView, value: String) in
+        view.setMode(value)
+      }
+      Prop("minYear") { (view: NativeMonthPickerView, value: Int) in
+        view.setMinYear(value)
+      }
+      Prop("maxYear") { (view: NativeMonthPickerView, value: Int) in
+        view.setMaxYear(value)
+      }
+      Prop("year") { (view: NativeMonthPickerView, value: Int) in
+        view.setYear(value)
+      }
+      Prop("month") { (view: NativeMonthPickerView, value: Int) in
+        view.setMonth(value)
+      }
+      Prop("isDark") { (view: NativeMonthPickerView, value: Bool) in
+        view.setIsDark(value)
+      }
     }
   }
 

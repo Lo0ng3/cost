@@ -16,14 +16,12 @@ import GlassSheetModal from '../components/GlassSheetModal';
 import NativeIcon from '../components/NativeIcon';
 import { useTheme } from '../theme/ThemeProvider';
 import { useCost } from '../store/CostContext';
-import { AI_PRESETS, getCategoryMeta } from '../data/defaults';
+import { AI_PRESETS, EMOJI_PALETTE, getCategoryMeta, getSubEmoji } from '../data/defaults';
 import { queryApiBalance } from '../utils/aiParser';
 import { encodeJsonToBase64 } from '../utils/importers';
 import { writeExportBase64 } from '../utils/nativeBridge';
 import { fmtMoney, fmtSignedMoney, todayStr } from '../utils/format';
 import { hapticLight, hapticSelection, hapticSuccess } from '../utils/haptics';
-
-const EMOJI_CHOICES = ['🏷️', '🍜', '☕', '🛍️', '🚗', '🏠', '🎬', '📚', '💊', '✈️', '🐾', '🎁', '💼', '📈', '✨'];
 
 export default function ProfileScreen({ navigation, onClose, parentPanGesture }) {
   const { colors, scheme, setScheme } = useTheme();
@@ -67,8 +65,10 @@ export default function ProfileScreen({ navigation, onClose, parentPanGesture })
   const [editCat1Name, setEditCat1Name] = useState('');
   const [editCat1Emoji, setEditCat1Emoji] = useState('🏷️');
   const [newSubTagName, setNewSubTagName] = useState('');
+  const [newSubTagEmoji, setNewSubTagEmoji] = useState('🏷️');
   const [editingSubKey, setEditingSubKey] = useState(null);
   const [editingSubText, setEditingSubText] = useState('');
+  const [editingSubEmoji, setEditingSubEmoji] = useState('🏷️');
 
   const [aiModalOpen, setAiModalOpen] = useState(false);
   const [aiProvider, setAiProvider] = useState(state.aiConfig.provider || 'deepseek');
@@ -118,6 +118,7 @@ export default function ProfileScreen({ navigation, onClose, parentPanGesture })
         accounts: state.accounts,
         categories: state.categories,
         customCatMeta: state.customCatMeta,
+        customSubMeta: state.customSubMeta,
         transactions: state.transactions,
         transfers: state.transfers,
       };
@@ -144,13 +145,15 @@ export default function ProfileScreen({ navigation, onClose, parentPanGesture })
   const editingSubList = editingCat1 ? (state.categories[catType]?.[editingCat1] || []) : [];
 
   const openEditCategory = (cat1Name) => {
-    const meta = getCategoryMeta(cat1Name, '', state.customCatMeta);
+    const meta = getCategoryMeta(cat1Name, '', state.customCatMeta, state.customSubMeta);
     setEditingCat1(cat1Name);
     setEditCat1Name(cat1Name);
     setEditCat1Emoji(meta.emoji || '🏷️');
     setNewSubTagName('');
+    setNewSubTagEmoji(meta.emoji || '🏷️');
     setEditingSubKey(null);
     setEditingSubText('');
+    setEditingSubEmoji('🏷️');
   };
 
   const handleSaveCat1Rename = () => {
@@ -176,10 +179,8 @@ export default function ProfileScreen({ navigation, onClose, parentPanGesture })
       Alert.alert('提示', `已存在同名二级标签「${clean}」`);
       return;
     }
-    if (clean !== editingSubKey) {
-      renameSubCategory(catType, editingCat1, editingSubKey, clean);
-      hapticSuccess();
-    }
+    renameSubCategory(catType, editingCat1, editingSubKey, clean, editingSubEmoji);
+    hapticSuccess();
     setEditingSubKey(null);
     setEditingSubText('');
   };
@@ -472,7 +473,7 @@ export default function ProfileScreen({ navigation, onClose, parentPanGesture })
             </View>
 
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.emojiStrip}>
-              {EMOJI_CHOICES.map((em) => {
+              {EMOJI_PALETTE.map((em) => {
                 const sel = editCat1Emoji === em;
                 return (
                   <Pressable
@@ -493,9 +494,12 @@ export default function ProfileScreen({ navigation, onClose, parentPanGesture })
               })}
             </ScrollView>
 
-            {/* 二级标签新增与编辑 */}
+            {/* 二级标签新增与编辑（含二级图标选择） */}
             <Text style={[styles.fieldLbl, { color: colors.textMuted, marginTop: 10 }]}>二级标签</Text>
             <View style={styles.addRow}>
+              <View style={[styles.subEmojiPreview, { backgroundColor: colors.sheetInner, borderColor: colors.sheetInnerBorder }]}>
+                <Text style={{ fontSize: 18 }}>{newSubTagEmoji}</Text>
+              </View>
               <TextInput
                 value={newSubTagName}
                 onChangeText={setNewSubTagName}
@@ -509,7 +513,7 @@ export default function ProfileScreen({ navigation, onClose, parentPanGesture })
                     Alert.alert('提示', `已存在「${clean}」`);
                     return;
                   }
-                  addCategory(catType, clean, editingCat1);
+                  addCategory(catType, clean, editingCat1, newSubTagEmoji);
                   setNewSubTagName('');
                   hapticSuccess();
                 }}
@@ -523,7 +527,7 @@ export default function ProfileScreen({ navigation, onClose, parentPanGesture })
                     Alert.alert('提示', `已存在「${clean}」`);
                     return;
                   }
-                  addCategory(catType, clean, editingCat1);
+                  addCategory(catType, clean, editingCat1, newSubTagEmoji);
                   setNewSubTagName('');
                   hapticSuccess();
                 }}
@@ -533,39 +537,88 @@ export default function ProfileScreen({ navigation, onClose, parentPanGesture })
               </Pressable>
             </View>
 
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.emojiStrip}>
+              {EMOJI_PALETTE.map((em) => {
+                const sel = newSubTagEmoji === em;
+                return (
+                  <Pressable
+                    key={`newsub_${em}`}
+                    onPress={() => {
+                      hapticSelection();
+                      setNewSubTagEmoji(em);
+                    }}
+                    style={[
+                      styles.emojiChip,
+                      { backgroundColor: sel ? colors.accentSoft : colors.sheetInner, borderColor: sel ? colors.accent : 'transparent' },
+                    ]}
+                  >
+                    <Text style={{ fontSize: 16 }}>{em}</Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+
             <View style={styles.modalList}>
               {editingSubList.length === 0 ? (
                 <Text style={[styles.emptySubText, { color: colors.textMuted }]}>暂无二级标签，可在上方添加</Text>
               ) : (
                 editingSubList.map((sub) => {
                   const isEditingThis = editingSubKey === sub;
+                  const subEm = getSubEmoji(editingCat1, sub, state.customCatMeta, state.customSubMeta);
+                  const parentMeta = getCategoryMeta(editingCat1, '', state.customCatMeta, state.customSubMeta);
+
                   if (isEditingThis) {
                     return (
                       <View
                         key={sub}
-                        style={[styles.itemRow, { backgroundColor: colors.sheetInner, borderColor: colors.accent }]}
+                        style={[styles.subEditCard, { backgroundColor: colors.sheetInner, borderColor: colors.accent }]}
                       >
-                        <TextInput
-                          value={editingSubText}
-                          onChangeText={setEditingSubText}
-                          autoFocus
-                          returnKeyType="done"
-                          onSubmitEditing={handleSaveSubRename}
-                          style={[styles.subInlineInput, { color: colors.textStrong }]}
-                        />
-                        <Pressable hitSlop={8} onPress={handleSaveSubRename} style={[styles.subActionIcon, { backgroundColor: colors.accentSoft }]}>
-                          <NativeIcon name="checkmark" fallback={Check} size={14} color={colors.accent} />
-                        </Pressable>
-                        <Pressable
-                          hitSlop={8}
-                          onPress={() => {
-                            setEditingSubKey(null);
-                            setEditingSubText('');
-                          }}
-                          style={[styles.subActionIcon, { backgroundColor: colors.sunken }]}
-                        >
-                          <NativeIcon name="xmark" fallback={X} size={14} color={colors.textMuted} />
-                        </Pressable>
+                        <View style={styles.subEditRow}>
+                          <View style={[styles.catBadgeSmall, { backgroundColor: parentMeta.bg }]}>
+                            <Text style={{ fontSize: 16 }}>{editingSubEmoji}</Text>
+                          </View>
+                          <TextInput
+                            value={editingSubText}
+                            onChangeText={setEditingSubText}
+                            autoFocus
+                            returnKeyType="done"
+                            onSubmitEditing={handleSaveSubRename}
+                            style={[styles.subInlineInput, { color: colors.textStrong }]}
+                          />
+                          <Pressable hitSlop={8} onPress={handleSaveSubRename} style={[styles.subActionIcon, { backgroundColor: colors.accentSoft }]}>
+                            <NativeIcon name="checkmark" fallback={Check} size={14} color={colors.accent} />
+                          </Pressable>
+                          <Pressable
+                            hitSlop={8}
+                            onPress={() => {
+                              setEditingSubKey(null);
+                              setEditingSubText('');
+                            }}
+                            style={[styles.subActionIcon, { backgroundColor: colors.sunken }]}
+                          >
+                            <NativeIcon name="xmark" fallback={X} size={14} color={colors.textMuted} />
+                          </Pressable>
+                        </View>
+                        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.subEmojiEditStrip}>
+                          {EMOJI_PALETTE.map((em) => {
+                            const sel = editingSubEmoji === em;
+                            return (
+                              <Pressable
+                                key={`editsub_${em}`}
+                                onPress={() => {
+                                  hapticSelection();
+                                  setEditingSubEmoji(em);
+                                }}
+                                style={[
+                                  styles.emojiChipSmall,
+                                  { backgroundColor: sel ? colors.accentSoft : colors.card, borderColor: sel ? colors.accent : 'transparent' },
+                                ]}
+                              >
+                                <Text style={{ fontSize: 15 }}>{em}</Text>
+                              </Pressable>
+                            );
+                          })}
+                        </ScrollView>
                       </View>
                     );
                   }
@@ -577,12 +630,16 @@ export default function ProfileScreen({ navigation, onClose, parentPanGesture })
                         hapticLight();
                         setEditingSubKey(sub);
                         setEditingSubText(sub);
+                        setEditingSubEmoji(subEm);
                       }}
                       style={({ pressed }) => [
                         styles.itemRow,
                         { backgroundColor: colors.sheetInner, borderColor: colors.sheetInnerBorder, opacity: pressed ? 0.85 : 1 },
                       ]}
                     >
+                      <View style={[styles.catBadgeSmall, { backgroundColor: parentMeta.bg }]}>
+                        <Text style={{ fontSize: 16 }}>{subEm}</Text>
+                      </View>
                       <Text style={[styles.itemName, { color: colors.textStrong }]}>{sub}</Text>
                       <Pressable
                         hitSlop={8}
@@ -590,6 +647,7 @@ export default function ProfileScreen({ navigation, onClose, parentPanGesture })
                           hapticLight();
                           setEditingSubKey(sub);
                           setEditingSubText(sub);
+                          setEditingSubEmoji(subEm);
                         }}
                       >
                         <NativeIcon name="pencil" fallback={Pencil} size={14} color={colors.textMuted} />
@@ -665,25 +723,23 @@ export default function ProfileScreen({ navigation, onClose, parentPanGesture })
               </NativeMenuButton>
             </View>
 
-            {!newCatParent ? (
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.emojiStrip}>
-                {EMOJI_CHOICES.map((em) => {
-                  const sel = newCatEmoji === em;
-                  return (
-                    <Pressable
-                      key={em}
-                      onPress={() => setNewCatEmoji(em)}
-                      style={[
-                        styles.emojiChip,
-                        { backgroundColor: sel ? colors.accentSoft : colors.sheetInner, borderColor: sel ? colors.accent : 'transparent' },
-                      ]}
-                    >
-                      <Text style={{ fontSize: 17 }}>{em}</Text>
-                    </Pressable>
-                  );
-                })}
-              </ScrollView>
-            ) : null}
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.emojiStrip}>
+              {EMOJI_PALETTE.map((em) => {
+                const sel = newCatEmoji === em;
+                return (
+                  <Pressable
+                    key={em}
+                    onPress={() => setNewCatEmoji(em)}
+                    style={[
+                      styles.emojiChip,
+                      { backgroundColor: sel ? colors.accentSoft : colors.sheetInner, borderColor: sel ? colors.accent : 'transparent' },
+                    ]}
+                  >
+                    <Text style={{ fontSize: 17 }}>{em}</Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
 
             <View style={styles.modalList}>
               {catNames.map((c) => {
@@ -1115,6 +1171,37 @@ const styles = StyleSheet.create({
     width: 28,
     height: 28,
     borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  subEmojiPreview: {
+    width: 42,
+    height: 42,
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  subEditCard: {
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 10,
+    gap: 8,
+  },
+  subEditRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+  },
+  subEmojiEditStrip: {
+    gap: 6,
+    paddingTop: 2,
+  },
+  emojiChipSmall: {
+    width: 32,
+    height: 32,
+    borderRadius: 9,
+    borderWidth: 1.5,
     alignItems: 'center',
     justifyContent: 'center',
   },

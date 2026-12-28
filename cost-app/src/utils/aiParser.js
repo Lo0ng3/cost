@@ -41,12 +41,15 @@ function matchAccount(text, accounts) {
   return '';
 }
 
-function matchLedger(text, ledgers, fallbackLedger) {
+function matchLedgers(text, ledgers, fallbackLedger) {
+  const matched = [];
   for (const l of ledgers) {
-    if (text.includes(l.name)) return l.id;
-    if (l.name.length >= 2 && text.includes(l.name.slice(0, 2) + '账本')) return l.id;
+    if (text.includes(l.name) || (l.name.length >= 2 && text.includes(l.name.slice(0, 2) + '账本'))) {
+      matched.push(l.id);
+    }
   }
-  return fallbackLedger || ledgers[0]?.id || '总账本';
+  if (matched.length > 0) return matched;
+  return [fallbackLedger || ledgers[0]?.id || '总账本'];
 }
 
 function classifyClause(text, type, categories) {
@@ -102,7 +105,7 @@ export function parseNaturalLocal(rawText, ctx) {
   const normalized = parseChineseNumText(String(rawText || '').trim());
   const globalDate = resolveRelativeDate(normalized, refDate);
   const defaultLedger = activeLedger === 'all' ? (ledgers[0]?.id || '总账本') : activeLedger;
-  const globalLedger = matchLedger(normalized, ledgers, defaultLedger);
+  const globalLedgers = matchLedgers(normalized, ledgers, defaultLedger);
 
   const clauses = normalized
     .split(/[，,。；;\n]+|\s*(?:然后|还有|另外|顺便)\s*/)
@@ -145,7 +148,8 @@ export function parseNaturalLocal(rawText, ctx) {
     const account = matchedAcc || inheritAcc || accounts[0]?.name || '微信';
     if (matchedAcc) inheritAcc = matchedAcc;
 
-    const ledger = matchLedger(clause, ledgers, globalLedger);
+    const clauseLedgers = matchLedgers(clause, ledgers, globalLedgers[0]);
+    const finalLedgers = clauseLedgers.length > 1 ? clauseLedgers : (globalLedgers.length > 1 && clauseLedgers[0] === globalLedgers[0] ? globalLedgers : clauseLedgers);
     const { cat1, cat2 } = classifyClause(clause, type, categories);
     const date = /(昨天|前天|\d{1,2}\s*[号日])/.test(clause) ? resolveRelativeDate(clause, refDate) : globalDate;
 
@@ -158,7 +162,8 @@ export function parseNaturalLocal(rawText, ctx) {
       cat1,
       cat2,
       account,
-      ledger,
+      ledger: finalLedgers[0],
+      ledgers: finalLedgers,
       includeStats: true,
       note: clause,
     });
@@ -182,8 +187,8 @@ export async function parseBookkeeping(rawText, ctx) {
         `可选账户：${accounts.map((a) => `${a.name}(别名:${(a.aliases || []).join('/')})`).join('；')}。`,
         `支出分类树：${JSON.stringify(categories.expense || {})}。`,
         `收入分类树：${JSON.stringify(categories.income || {})}。`,
-        '规则：如果一句话包含多笔交易，拆成数组多项；如含算式（如48.6-32+13.4、74.94*2）自动计算精确两位小数金额；解析相对日期（昨天、前天、X号）；账户互转返回 kind:"transfer"。',
-        '严格只返回 JSON 数组，不要多余文字。项格式：{kind:"tx"|"transfer",type:"expense"|"income",date:"YYYY-MM-DD",amount:数字,cat1:"",cat2:"",account:"",fromAccount:"",toAccount:"",ledger:"",includeStats:true,note:""}。',
+        '规则：如果一句话包含多笔交易，拆成数组多项；如含算式（如48.6-32+13.4、74.94*2）自动计算精确两位小数金额；解析相对日期（昨天、前天、X号）；优先从给定一/二级分类树中精准匹配；一笔账单可同时归属多个账本（ledgers 数组）；账户互转返回 kind:"transfer"。',
+        '严格只返回 JSON 数组，不要多余文字。项格式：{kind:"tx"|"transfer",type:"expense"|"income",date:"YYYY-MM-DD",amount:数字,cat1:"",cat2:"",account:"",fromAccount:"",toAccount:"",ledgers:["账本名"],includeStats:true,note:""}。',
       ].join('\n');
 
       const controller = new AbortController();
@@ -226,7 +231,8 @@ export async function parseBookkeeping(rawText, ctx) {
                 account: String(item.account || ''),
                 fromAccount: String(item.fromAccount || ''),
                 toAccount: String(item.toAccount || ''),
-                ledger: String(item.ledger || defaultLedger),
+                ledger: Array.isArray(item.ledgers) && item.ledgers.length ? String(item.ledgers[0]) : String(item.ledger || defaultLedger),
+                ledgers: Array.isArray(item.ledgers) && item.ledgers.length ? item.ledgers.map(String) : [String(item.ledger || defaultLedger)],
                 includeStats: item.includeStats !== false,
                 note: String(item.note || text),
                 rawExpr: '',

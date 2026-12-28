@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Alert, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
+  Alert, LayoutAnimation, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, UIManager, View,
 } from 'react-native';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { ArrowLeftRight, Calendar, ChevronDown, Delete, Wallet } from 'lucide-react-native';
@@ -10,14 +10,20 @@ import NativeMenuButton from './NativeMenuButton';
 import NativeIcon from './NativeIcon';
 import { useTheme } from '../theme/ThemeProvider';
 import { useCost } from '../store/CostContext';
-import { getCategoryMeta } from '../data/defaults';
+import { formatLedgerPillLabel, getCategoryMeta, getSubEmoji } from '../data/defaults';
 import { dateOffsetStr, formatMonthDay, safeEvalMath, todayStr } from '../utils/format';
 import { hapticLight, hapticSelection, hapticSuccess } from '../utils/haptics';
 
-// 手动记账液态玻璃弹层（对齐参考图 2）：
-// - 默认不展开二级分类；
-// - 点击日期 / 账本 / 账户弹出液态玻璃下拉菜单选择；
-// - 无预算功能；内置 4×4 计算器键盘（含「再记」与「完成」）。
+if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
+  UIManager.setLayoutAnimationEnabledExperimental(true);
+}
+
+const COLS = 5;
+
+// 手动记账液态玻璃弹层：
+// - 一级分类 5 列分排，默认不展开二级分类；
+// - 点击已选一级分类或右下角 ▾ 时，二级标签（带图标）直接在该行正下方展开，顺滑下移后续行；
+// - 账本支持多选归属（同一笔账单可同时归属多个账本），无预算功能。
 export default function ManualEntrySheet({ visible, initialMode = 'expense', onClose, onSwitchToAI }) {
   const { colors } = useTheme();
   const { state, activeLedger, commitDrafts } = useCost();
@@ -30,7 +36,9 @@ export default function ManualEntrySheet({ visible, initialMode = 'expense', onC
   const [account, setAccount] = useState(state.accounts[0]?.name || '');
   const [fromAcc, setFromAcc] = useState(state.accounts[0]?.name || '');
   const [toAcc, setToAcc] = useState(state.accounts[1]?.name || '');
-  const [ledger, setLedger] = useState(activeLedger === 'all' ? (state.ledgers[0]?.id || '总账本') : activeLedger);
+  const [selectedLedgers, setSelectedLedgers] = useState([
+    activeLedger === 'all' ? (state.ledgers[0]?.id || '总账本') : activeLedger,
+  ]);
   const [dateStr, setDateStr] = useState(todayStr());
   const [includeStats, setIncludeStats] = useState(true);
   const [note, setNote] = useState('');
@@ -45,14 +53,28 @@ export default function ManualEntrySheet({ visible, initialMode = 'expense', onC
     setNote('');
     setDateStr(todayStr());
     setIncludeStats(true);
-    setLedger(activeLedger === 'all' ? (state.ledgers[0]?.id || '总账本') : activeLedger);
+    setSelectedLedgers([activeLedger === 'all' ? (state.ledgers[0]?.id || '总账本') : activeLedger]);
     const cats = Object.keys(state.categories[initialMode === 'income' ? 'income' : 'expense'] || {});
     if (cats.length) setCat1((cur) => (cats.includes(cur) ? cur : cats[0]));
-  }, [visible, initialMode, activeLedger, state.categories]);
+  }, [visible, initialMode, activeLedger, state.categories, state.ledgers]);
 
   const catTree = state.categories[mode === 'income' ? 'income' : 'expense'] || {};
   const catNames = useMemo(() => Object.keys(catTree), [catTree]);
   const subList = catTree[cat1] || [];
+
+  // 按每行 5 个分组，便于在选中分类所在行的正下方原地展开二级标签
+  const catRows = useMemo(() => {
+    const rows = [];
+    for (let i = 0; i < catNames.length; i += COLS) {
+      rows.push(catNames.slice(i, i + COLS));
+    }
+    return rows;
+  }, [catNames]);
+
+  const animateSubToggle = (nextOpen) => {
+    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+    setSubOpen(nextOpen);
+  };
 
   const today = todayStr();
   const dateMenuItems = useMemo(() => [
@@ -66,8 +88,17 @@ export default function ManualEntrySheet({ visible, initialMode = 'expense', onC
     id: l.id,
     title: l.name,
     symbol: 'book.closed',
-    selected: ledger === l.id,
-  })), [state.ledgers, ledger]);
+    selected: selectedLedgers.includes(l.id),
+  })), [state.ledgers, selectedLedgers]);
+
+  const toggleLedgerSelection = (ledgerId) => {
+    setSelectedLedgers((prev) => {
+      if (prev.includes(ledgerId)) {
+        return prev.length > 1 ? prev.filter((id) => id !== ledgerId) : prev;
+      }
+      return [...prev, ledgerId];
+    });
+  };
 
   const accountMenuItems = useMemo(() => [
     { id: '', title: '无账户', symbol: 'minus.circle', selected: account === '' },
@@ -109,7 +140,8 @@ export default function ManualEntrySheet({ visible, initialMode = 'expense', onC
         cat2,
         account,
         includeStats,
-        ledger,
+        ledger: selectedLedgers[0] || state.ledgers[0]?.id || '总账本',
+        ledgers: selectedLedgers,
         note: note.trim(),
       }]);
     }
@@ -167,11 +199,11 @@ export default function ManualEntrySheet({ visible, initialMode = 'expense', onC
   const handlePickCat1 = (c) => {
     hapticSelection();
     if (cat1 === c) {
-      if ((catTree[c] || []).length > 0) setSubOpen((v) => !v);
+      if ((catTree[c] || []).length > 0) animateSubToggle(!subOpen);
     } else {
       setCat1(c);
       setCat2('');
-      setSubOpen(false);
+      if (subOpen) animateSubToggle(false);
     }
   };
 
@@ -233,7 +265,6 @@ export default function ManualEntrySheet({ visible, initialMode = 'expense', onC
       )}
     >
       <View style={styles.bodyWrap}>
-        {/* 中间分类区 / 转账账户选择区 */}
         <ScrollView style={styles.middleScroll} contentContainerStyle={styles.middleContent} showsVerticalScrollIndicator={false}>
           {mode === 'transfer' ? (
             <View style={styles.transferBox}>
@@ -260,70 +291,135 @@ export default function ManualEntrySheet({ visible, initialMode = 'expense', onC
               </NativeMenuButton>
             </View>
           ) : (
-            <>
-              <View style={styles.catGrid}>
-                {catNames.map((c) => {
-                  const active = cat1 === c;
-                  const meta = getCategoryMeta(c, active ? cat2 : '', state.customCatMeta);
-                  const hasSub = (catTree[c] || []).length > 0;
-                  const label = active && cat2 ? cat2 : c;
-                  return (
-                    <Pressable key={c} onPress={() => handlePickCat1(c)} style={styles.catCell}>
-                      <View
-                        style={[
-                          styles.catCircle,
-                          { backgroundColor: active ? colors.accentSoft : colors.sheetInner, borderColor: active ? colors.accent : 'transparent' },
-                        ]}
-                      >
-                        <Text style={styles.catEmoji}>{meta.emoji}</Text>
-                        {hasSub ? (
-                          <Pressable
-                            hitSlop={6}
-                            onPress={() => {
-                              hapticSelection();
-                              if (cat1 === c) setSubOpen((v) => !v);
-                              else { setCat1(c); setCat2(''); setSubOpen(true); }
-                            }}
-                            style={[styles.subDot, { backgroundColor: active ? colors.accent : colors.fillStrong }]}
-                          >
-                            <Text style={styles.subDotText}>▾</Text>
-                          </Pressable>
-                        ) : null}
-                      </View>
-                      <Text
-                        numberOfLines={1}
-                        style={[styles.catLabel, { color: active ? colors.accent : colors.textSecondary, fontWeight: active ? '600' : '500' }]}
-                      >
-                        {label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
+            <View>
+              {catRows.map((row, rowIdx) => {
+                const rowHasSelected = row.includes(cat1);
+                const selectedColIdx = rowHasSelected ? row.indexOf(cat1) : -1;
+                const parentMeta = getCategoryMeta(cat1, '', state.customCatMeta, state.customSubMeta);
 
-              {subOpen && subList.length > 0 ? (
-                <View style={[styles.subStrip, { backgroundColor: colors.sheetInner, borderColor: colors.sheetInnerBorder }]}>
-                  <Pressable
-                    onPress={() => { setCat2(''); setSubOpen(false); }}
-                    style={[styles.subChip, { backgroundColor: !cat2 ? colors.accentSoft : colors.card, borderColor: !cat2 ? colors.accent : colors.border }]}
-                  >
-                    <Text style={{ fontSize: 12, color: !cat2 ? colors.accent : colors.textSecondary, fontWeight: !cat2 ? '600' : '500' }}>不限二级</Text>
-                  </Pressable>
-                  {subList.map((sc) => {
-                    const sel = cat2 === sc;
-                    return (
-                      <Pressable
-                        key={sc}
-                        onPress={() => { hapticSelection(); setCat2(sc); setSubOpen(false); }}
-                        style={[styles.subChip, { backgroundColor: sel ? colors.accentSoft : colors.card, borderColor: sel ? colors.accent : colors.border }]}
-                      >
-                        <Text style={{ fontSize: 12, color: sel ? colors.accent : colors.textSecondary, fontWeight: sel ? '600' : '500' }}>{sc}</Text>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-              ) : null}
-            </>
+                return (
+                  <View key={`row_${rowIdx}`}>
+                    <View style={styles.catRow}>
+                      {row.map((c) => {
+                        const active = cat1 === c;
+                        const meta = getCategoryMeta(c, active ? cat2 : '', state.customCatMeta, state.customSubMeta);
+                        const hasSub = (catTree[c] || []).length > 0;
+                        const label = active && cat2 ? cat2 : c;
+                        return (
+                          <Pressable key={c} onPress={() => handlePickCat1(c)} style={styles.catCell}>
+                            <View
+                              style={[
+                                styles.catCircle,
+                                { backgroundColor: active ? colors.accentSoft : colors.sheetInner, borderColor: active ? colors.accent : 'transparent' },
+                              ]}
+                            >
+                              <Text style={styles.catEmoji}>{meta.emoji}</Text>
+                              {hasSub ? (
+                                <Pressable
+                                  hitSlop={6}
+                                  onPress={() => {
+                                    hapticSelection();
+                                    if (cat1 === c) {
+                                      animateSubToggle(!subOpen);
+                                    } else {
+                                      setCat1(c);
+                                      setCat2('');
+                                      animateSubToggle(true);
+                                    }
+                                  }}
+                                  style={[styles.subDot, { backgroundColor: active ? colors.accent : colors.fillStrong }]}
+                                >
+                                  <Text style={styles.subDotText}>{active && subOpen ? '▴' : '▾'}</Text>
+                                </Pressable>
+                              ) : null}
+                            </View>
+                            <Text
+                              numberOfLines={1}
+                              style={[styles.catLabel, { color: active ? colors.accent : colors.textSecondary, fontWeight: active ? '600' : '500' }]}
+                            >
+                              {label}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                      {/* 补齐不足 5 列的占位格，保持严格 5 列对齐 */}
+                      {row.length < COLS
+                        ? Array.from({ length: COLS - row.length }).map((_, padIdx) => (
+                          <View key={`pad_${padIdx}`} style={styles.catCell} />
+                        ))
+                        : null}
+                    </View>
+
+                    {/* 二级标签（带图标）直接在所属一级行正下方展开，后续行自然下移 */}
+                    {rowHasSelected && subOpen && subList.length > 0 ? (
+                      <View style={styles.inlineSubWrap}>
+                        {/* 指向选中一级分类的小三角指示 */}
+                        <View
+                          style={[
+                            styles.pointerDot,
+                            {
+                              left: `${selectedColIdx * 20 + 10}%`,
+                              backgroundColor: colors.sheetInner,
+                              borderColor: colors.sheetInnerBorder,
+                            },
+                          ]}
+                        />
+                        <View style={[styles.subTray, { backgroundColor: colors.sheetInner, borderColor: colors.sheetInnerBorder }]}>
+                          <View style={styles.subGrid}>
+                            <Pressable
+                              onPress={() => {
+                                hapticSelection();
+                                setCat2('');
+                                animateSubToggle(false);
+                              }}
+                              style={[
+                                styles.subCell,
+                                !cat2 && { backgroundColor: colors.accentSoft, borderColor: colors.accent },
+                              ]}
+                            >
+                              <Text style={styles.subCellEmoji}>{parentMeta.emoji}</Text>
+                              <Text
+                                numberOfLines={1}
+                                style={[styles.subCellLabel, { color: !cat2 ? colors.accent : colors.textSecondary, fontWeight: !cat2 ? '600' : '500' }]}
+                              >
+                                {cat1}
+                              </Text>
+                            </Pressable>
+
+                            {subList.map((sc) => {
+                              const sel = cat2 === sc;
+                              const subEm = getSubEmoji(cat1, sc, state.customCatMeta, state.customSubMeta);
+                              return (
+                                <Pressable
+                                  key={sc}
+                                  onPress={() => {
+                                    hapticSelection();
+                                    setCat2(sc);
+                                    animateSubToggle(false);
+                                  }}
+                                  style={[
+                                    styles.subCell,
+                                    sel && { backgroundColor: colors.accentSoft, borderColor: colors.accent },
+                                  ]}
+                                >
+                                  <Text style={styles.subCellEmoji}>{subEm}</Text>
+                                  <Text
+                                    numberOfLines={1}
+                                    style={[styles.subCellLabel, { color: sel ? colors.accent : colors.textSecondary, fontWeight: sel ? '600' : '500' }]}
+                                  >
+                                    {sc}
+                                  </Text>
+                                </Pressable>
+                              );
+                            })}
+                          </View>
+                        </View>
+                      </View>
+                    ) : null}
+                  </View>
+                );
+              })}
+            </View>
           )}
 
           {showDatePicker ? (
@@ -358,7 +454,7 @@ export default function ManualEntrySheet({ visible, initialMode = 'expense', onC
                 if (id === '__custom__') setShowDatePicker(true);
                 else setDateStr(id);
               }}
-              cornerRadius={11}
+              cornerRadius={15}
               style={styles.tagMenuBtn}
             >
               <NativeIcon name="calendar" fallback={Calendar} size={12.5} color={colors.textSecondary} />
@@ -370,18 +466,22 @@ export default function ManualEntrySheet({ visible, initialMode = 'expense', onC
               <>
                 <NativeMenuButton
                   items={ledgerMenuItems}
-                  onSelect={setLedger}
-                  cornerRadius={11}
+                  menuTitle="归属账本（可多选）"
+                  multiSelect
+                  onSelect={toggleLedgerSelection}
+                  cornerRadius={15}
                   style={styles.tagMenuBtn}
                 >
-                  <Text style={[styles.tagText, { color: colors.textStrong }]}>{ledger}</Text>
+                  <Text style={[styles.tagText, { color: selectedLedgers.length > 1 ? colors.accent : colors.textStrong }]} numberOfLines={1}>
+                    {formatLedgerPillLabel(selectedLedgers)}
+                  </Text>
                   <NativeIcon name="chevron.down" fallback={ChevronDown} size={11} color={colors.textMuted} />
                 </NativeMenuButton>
 
                 <NativeMenuButton
                   items={accountMenuItems}
                   onSelect={setAccount}
-                  cornerRadius={11}
+                  cornerRadius={15}
                   style={styles.tagMenuBtn}
                 >
                   <NativeIcon name="creditcard" fallback={Wallet} size={12.5} color={colors.textSecondary} />
@@ -393,7 +493,7 @@ export default function ManualEntrySheet({ visible, initialMode = 'expense', onC
 
                 <GlassButton
                   onPress={() => setIncludeStats((v) => !v)}
-                  cornerRadius={11}
+                  cornerRadius={15}
                   contentStyle={[
                     styles.tagToggleBtn,
                     includeStats && { backgroundColor: colors.accentSoft },
@@ -509,14 +609,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 12,
   },
-  catGrid: {
+  catRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
+    alignItems: 'flex-start',
   },
   catCell: {
-    width: '20%',
+    flex: 1,
     alignItems: 'center',
-    marginBottom: 14,
+    marginBottom: 12,
   },
   catCircle: {
     width: 48,
@@ -549,20 +649,48 @@ const styles = StyleSheet.create({
     marginTop: 5,
     maxWidth: 64,
   },
-  subStrip: {
+  inlineSubWrap: {
+    marginTop: -2,
+    marginBottom: 14,
+    position: 'relative',
+  },
+  pointerDot: {
+    position: 'absolute',
+    top: -5,
+    marginLeft: -5,
+    width: 10,
+    height: 10,
+    transform: [{ rotate: '45deg' }],
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderLeftWidth: StyleSheet.hairlineWidth,
+    zIndex: 2,
+  },
+  subTray: {
+    borderRadius: 16,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingVertical: 8,
+    paddingHorizontal: 6,
+  },
+  subGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 7,
-    padding: 10,
-    borderRadius: 15,
-    borderWidth: StyleSheet.hairlineWidth,
-    marginTop: 2,
   },
-  subChip: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 10,
+  subCell: {
+    width: '20%',
+    alignItems: 'center',
+    paddingVertical: 7,
+    paddingHorizontal: 2,
+    borderRadius: 12,
     borderWidth: 1,
+    borderColor: 'transparent',
+  },
+  subCellEmoji: {
+    fontSize: 19,
+  },
+  subCellLabel: {
+    fontSize: 11,
+    marginTop: 3,
+    maxWidth: 58,
   },
   transferBox: {
     paddingHorizontal: 8,
@@ -618,7 +746,7 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '600',
     marginHorizontal: 3,
-    maxWidth: 96,
+    maxWidth: 98,
   },
   amountCard: {
     borderRadius: 16,

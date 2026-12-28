@@ -57,6 +57,7 @@ const requiredNativeFiles = [
   'modules/cost-native/ios/NativeSegmentedControlView.swift',
   'modules/cost-native/ios/NativeTabBarView.swift',
   'modules/cost-native/ios/NativeMenuButtonView.swift',
+  'modules/cost-native/ios/NativeMonthPickerView.swift',
 ];
 for (const rel of requiredNativeFiles) {
   assert.ok(fs.existsSync(path.join(appRoot, rel)), `缺少原生文件: ${rel}`);
@@ -74,9 +75,13 @@ const srcFiles = [];
   }
 })(path.join(appRoot, 'src'));
 
+const VALID_WEIGHTS = new Set(['normal', 'bold', '100', '200', '300', '400', '500', '600', '700', '800', '900']);
 for (const f of srcFiles) {
   const txt = fs.readFileSync(f, 'utf8');
   assert.ok(!/计入预算|月预算|剩余预算/.test(txt), `发现残留预算文案: ${path.relative(appRoot, f)}`);
+  for (const m of txt.matchAll(/fontWeight\s*:\s*['"]([^'"]+)['"]/g)) {
+    assert.ok(VALID_WEIGHTS.has(m[1]), `发现 iOS 不兼容 fontWeight '${m[1]}': ${path.relative(appRoot, f)}`);
+  }
 }
 
 console.log('3) 测试本地自然语言 / 语音解析与余额解析...');
@@ -143,6 +148,16 @@ assert.equal(d2[1].kind, 'transfer');
 assert.equal(d2[1].fromAccount, '微信');
 assert.equal(d2[1].toAccount, '农业银行储蓄卡');
 assert.equal(d2[1].amount, 620);
+
+// 多账本归属 & 自定义二级标签图标测试
+const d3 = parseNaturalLocal('总账本和青岛账本吃饭50', ctx);
+assert.equal(d3.length, 1);
+assert.deepEqual(d3[0].ledgers, ['总账本', '青岛杭州']);
+assert.equal(defaults.txInLedger(d3[0], '总账本'), true);
+assert.equal(defaults.txInLedger(d3[0], '青岛杭州'), true);
+assert.equal(defaults.txInLedger(d3[0], 'all'), true);
+assert.equal(defaults.formatLedgerPillLabel(d3[0].ledgers), '总账本 +1');
+assert.equal(defaults.getSubEmoji('餐饮', '宵夜', {}, { '餐饮::宵夜': '🍢' }), '🍢');
 
 console.log('4) 测试数据导入导出（含真实咔皮记账 .xlsx 数据）...');
 const { importFromBase64, encodeJsonToBase64 } = loadLocalModule(path.join(appRoot, 'src/utils/importers.js'));

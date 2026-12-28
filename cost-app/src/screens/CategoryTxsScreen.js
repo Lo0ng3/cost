@@ -8,16 +8,20 @@ import TransactionRow from '../components/TransactionRow';
 import { TxEditSheet } from '../components/TxEditSheet';
 import { useTheme } from '../theme/ThemeProvider';
 import { useCost } from '../store/CostContext';
+import { txInLedger } from '../data/defaults';
 import { formatMonthDay, rawMoney, weekdayCN } from '../utils/format';
 
-// 统计三级交易列表页（对齐参考图 5）：顶部按钮下方展开二级分类筛选菜单，每笔交易可点击修改
+// 统计三级交易列表页：支持按月/按年查看，顶部下拉筛选二级分类，每笔交易可点击修改
 export default function CategoryTxsScreen({ route, navigation }) {
   const { colors } = useTheme();
   const { state, activeLedger } = useCost();
 
   const cat1 = route.params?.cat1 || '餐饮';
   const statsType = route.params?.statsType || 'expense';
+  const periodMode = route.params?.periodMode || 'month';
+  const isYear = periodMode === 'year';
   const statsMonth = route.params?.statsMonth || '2026-12';
+  const statsPeriod = route.params?.statsPeriod || (isYear ? statsMonth.slice(0, 4) : statsMonth);
   const [cat2Filter, setCat2Filter] = useState(route.params?.cat2 ?? '__all__');
   const [editingTx, setEditingTx] = useState(null);
 
@@ -30,11 +34,11 @@ export default function CategoryTxsScreen({ route, navigation }) {
         t.includeStats
         && t.type === statsType
         && t.cat1 === cat1
-        && t.date?.startsWith(statsMonth)
-        && (activeLedger === 'all' || t.ledger === activeLedger)
+        && t.date?.startsWith(statsPeriod)
+        && txInLedger(t, activeLedger)
       ))
       .sort((a, b) => `${b.date} ${b.time}`.localeCompare(`${a.date} ${a.time}`))
-  ), [state.transactions, statsType, cat1, statsMonth, activeLedger]);
+  ), [state.transactions, statsType, cat1, statsPeriod, activeLedger]);
 
   // 顶部菜单选项：全部 + 本月该一级分类下实际出现的所有二级分类
   const filterMenuItems = useMemo(() => {
@@ -95,9 +99,9 @@ export default function CategoryTxsScreen({ route, navigation }) {
 
       <ScrollView style={styles.scroll} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <View style={styles.monthRow}>
-          <Text style={[styles.monthTitle, { color: colors.textStrong }]}>{y}年{m}月</Text>
+          <Text style={[styles.monthTitle, { color: colors.textStrong }]}>{isYear ? `${statsPeriod}年` : `${y}年${m}月`}</Text>
           <Text style={[styles.monthTotal, { color: colors.textSecondary }]}>
-            {isExp ? '月支出' : '月收入'} {rawMoney(total)}
+            {isYear ? (isExp ? '年支出' : '年收入') : (isExp ? '月支出' : '月收入')} {rawMoney(total)}
           </Text>
         </View>
 
@@ -116,6 +120,7 @@ export default function CategoryTxsScreen({ route, navigation }) {
                   key={item.id}
                   item={item}
                   customCatMeta={state.customCatMeta}
+                  customSubMeta={state.customSubMeta}
                   showLedgerTag={activeLedger === 'all'}
                   isLast={idx === items.length - 1}
                   onPress={setEditingTx}

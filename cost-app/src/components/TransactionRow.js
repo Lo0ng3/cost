@@ -1,6 +1,6 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { getCategoryMeta } from '../data/defaults';
+import { getCategoryMeta, getTxLedgers } from '../data/defaults';
 import { rawMoney } from '../utils/format';
 import { useTheme } from '../theme/ThemeProvider';
 
@@ -8,16 +8,21 @@ import { useTheme } from '../theme/ThemeProvider';
 export default function TransactionRow({
   item,
   customCatMeta,
+  customSubMeta,
   showLedgerTag = false,
   isLast = false,
   onPress,
 }) {
   const { colors } = useTheme();
-  const meta = getCategoryMeta(item.cat1, item.cat2, customCatMeta);
+  const meta = getCategoryMeta(item.cat1, item.cat2, customCatMeta, customSubMeta);
   const title = item.cat2 ? `${item.cat1} · ${item.cat2}` : item.cat1;
   const sub = item.note || (item.time ? item.time.slice(0, 5) : '');
   const isIncome = item.type === 'income';
   const amountText = `${isIncome ? '+' : '-'}${rawMoney(item.amount)}`;
+  const ledgers = getTxLedgers(item);
+  const badgeLedgers = showLedgerTag
+    ? ledgers.filter((l) => l !== '总账本')
+    : (ledgers.length > 1 ? ledgers : []);
 
   return (
     <Pressable
@@ -36,11 +41,11 @@ export default function TransactionRow({
           <Text style={[styles.title, { color: colors.textStrong }]} numberOfLines={1}>
             {title}
           </Text>
-          {showLedgerTag && item.ledger && item.ledger !== '总账本' ? (
-            <View style={[styles.tag, { backgroundColor: colors.accentSoft }]}>
-              <Text style={[styles.tagText, { color: colors.accent }]}>{item.ledger}</Text>
+          {badgeLedgers.map((lg) => (
+            <View key={lg} style={[styles.tag, { backgroundColor: colors.accentSoft }]}>
+              <Text style={[styles.tagText, { color: colors.accent }]}>{lg}</Text>
             </View>
-          ) : null}
+          ))}
           {!item.includeStats ? (
             <View style={[styles.tag, { backgroundColor: colors.sunken }]}>
               <Text style={[styles.tagText, { color: colors.textMuted }]}>不计收支</Text>
