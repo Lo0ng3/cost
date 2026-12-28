@@ -40,7 +40,7 @@ export default function AppNavigator() {
         <Stack.Screen name="Main" component={MainScreen} />
         <Stack.Screen name="CategoryDetail" component={CategoryDetailScreen} />
         <Stack.Screen name="CategoryTxs" component={CategoryTxsScreen} />
-        <Stack.Screen name="Profile" component={ProfileScreen} />
+        <Stack.Screen name="Profile" component={ProfileScreen} options={{ animation: 'slide_from_left' }} />
         <Stack.Screen name="Assets" component={AssetsScreen} />
         <Stack.Screen name="Import" component={ImportScreen} />
       </Stack.Navigator>

@@ -1,10 +1,11 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
 } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import * as Sharing from 'expo-sharing';
 import {
-  BookOpen, ChevronDown, ChevronRight, Download, FolderTree, RefreshCw, Sparkles, Trash2, Upload,
+  BookOpen, Check, ChevronDown, ChevronLeft, ChevronRight, Download, FolderTree, Pencil, RefreshCw, Sparkles, Trash2, Upload, X,
 } from 'lucide-react-native';
 import { BackGlassButton, TopBar } from '../components/TopBar';
 import EyeToggleButton, { SleekEyeIcon } from '../components/EyeToggleButton';
@@ -24,7 +25,7 @@ import { hapticLight, hapticSelection, hapticSuccess } from '../utils/haptics';
 
 const EMOJI_CHOICES = ['🏷️', '🍜', '☕', '🛍️', '🚗', '🏠', '🎬', '📚', '💊', '✈️', '🐾', '🎁', '💼', '📈', '✨'];
 
-export default function ProfileScreen({ navigation }) {
+export default function ProfileScreen({ navigation, onClose, parentPanGesture }) {
   const { colors, scheme, setScheme } = useTheme();
   const {
     state,
@@ -37,8 +38,19 @@ export default function ProfileScreen({ navigation }) {
     deleteLedger,
     addCategory,
     deleteCategory,
+    renameCategory,
+    renameSubCategory,
+    deleteSubCategory,
     updateAiConfig,
   } = useCost();
+
+  const handleClose = onClose || (() => navigation.goBack());
+
+  // 保护外观分段控件：在上面左右拖动时不误触「我的」左滑关闭手势
+  const themeSegGesture = useMemo(() => {
+    const g = Gesture.Native();
+    return parentPanGesture ? g.blocksExternalGesture(parentPanGesture) : g;
+  }, [parentPanGesture]);
 
   // 三个统一管理弹窗：账本管理、分类管理、AI 设置
   const [ledgerModalOpen, setLedgerModalOpen] = useState(false);
@@ -49,6 +61,14 @@ export default function ProfileScreen({ navigation }) {
   const [newCatName, setNewCatName] = useState('');
   const [newCatParent, setNewCatParent] = useState(''); // '' = 新增一级分类
   const [newCatEmoji, setNewCatEmoji] = useState('🏷️');
+
+  // 二级标签编辑子视图状态
+  const [editingCat1, setEditingCat1] = useState(null);
+  const [editCat1Name, setEditCat1Name] = useState('');
+  const [editCat1Emoji, setEditCat1Emoji] = useState('🏷️');
+  const [newSubTagName, setNewSubTagName] = useState('');
+  const [editingSubKey, setEditingSubKey] = useState(null);
+  const [editingSubText, setEditingSubText] = useState('');
 
   const [aiModalOpen, setAiModalOpen] = useState(false);
   const [aiProvider, setAiProvider] = useState(state.aiConfig.provider || 'deepseek');
@@ -121,11 +141,53 @@ export default function ProfileScreen({ navigation }) {
 
   const catType = catTabIdx === 1 ? 'income' : 'expense';
   const catNames = Object.keys(state.categories[catType] || {});
+  const editingSubList = editingCat1 ? (state.categories[catType]?.[editingCat1] || []) : [];
+
+  const openEditCategory = (cat1Name) => {
+    const meta = getCategoryMeta(cat1Name, '', state.customCatMeta);
+    setEditingCat1(cat1Name);
+    setEditCat1Name(cat1Name);
+    setEditCat1Emoji(meta.emoji || '🏷️');
+    setNewSubTagName('');
+    setEditingSubKey(null);
+    setEditingSubText('');
+  };
+
+  const handleSaveCat1Rename = () => {
+    const clean = editCat1Name.trim();
+    if (!clean || !editingCat1) return;
+    if (clean !== editingCat1 && catNames.includes(clean)) {
+      Alert.alert('提示', `已存在同名分类「${clean}」`);
+      return;
+    }
+    renameCategory(catType, editingCat1, clean, editCat1Emoji);
+    setEditingCat1(clean);
+    hapticSuccess();
+  };
+
+  const handleSaveSubRename = () => {
+    if (!editingCat1 || !editingSubKey) return;
+    const clean = editingSubText.trim();
+    if (!clean) {
+      Alert.alert('提示', '二级标签名称不能为空');
+      return;
+    }
+    if (clean !== editingSubKey && editingSubList.includes(clean)) {
+      Alert.alert('提示', `已存在同名二级标签「${clean}」`);
+      return;
+    }
+    if (clean !== editingSubKey) {
+      renameSubCategory(catType, editingCat1, editingSubKey, clean);
+      hapticSuccess();
+    }
+    setEditingSubKey(null);
+    setEditingSubText('');
+  };
 
   return (
     <View style={[styles.root, { backgroundColor: colors.bg }]}>
       <TopBar
-        left={<BackGlassButton onPress={() => navigation.goBack()} />}
+        left={<BackGlassButton onPress={handleClose} />}
         center={<Text style={[styles.topTitle, { color: colors.textStrong }]}>我的</Text>}
       />
 
@@ -205,6 +267,8 @@ export default function ProfileScreen({ navigation }) {
               hapticLight();
               setNewCatName('');
               setNewCatParent('');
+              setEditingCat1(null);
+              setEditingSubKey(null);
               setCatModalOpen(true);
             }}
             style={({ pressed }) => [styles.row, pressed && { backgroundColor: colors.sunken }]}
@@ -272,12 +336,16 @@ export default function ProfileScreen({ navigation }) {
         <View style={[styles.groupCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
           <View style={styles.row}>
             <Text style={[styles.rowLabel, { color: colors.textStrong }]}>界面主题</Text>
-            <NativeSegmentedControl
-              segments={['浅色', '深色']}
-              selectedIndex={scheme === 'dark' ? 1 : 0}
-              onChange={(i) => setScheme(i === 1 ? 'dark' : 'light')}
-              style={{ width: 118 }}
-            />
+            <GestureDetector gesture={themeSegGesture}>
+              <View>
+                <NativeSegmentedControl
+                  segments={['浅色', '深色']}
+                  selectedIndex={scheme === 'dark' ? 1 : 0}
+                  onChange={(i) => setScheme(i === 1 ? 'dark' : 'light')}
+                  style={{ width: 118 }}
+                />
+              </View>
+            </GestureDetector>
           </View>
         </View>
       </ScrollView>
@@ -348,69 +416,72 @@ export default function ProfileScreen({ navigation }) {
         </ScrollView>
       </GlassSheetModal>
 
-      {/* 分类管理液态玻璃弹窗（列表仅显示图标与分类名，无冗余二级介绍） */}
+      {/* 分类管理液态玻璃弹窗（一级列表仅显示图标与名称，点击进入可修改一级名称及全部二级标签） */}
       <GlassSheetModal
         visible={catModalOpen}
-        onClose={() => setCatModalOpen(false)}
-        title="分类管理"
-      >
-        <ScrollView contentContainerStyle={styles.modalBody} showsVerticalScrollIndicator={false}>
-          <NativeSegmentedControl
-            segments={['支出', '收入']}
-            selectedIndex={catTabIdx}
-            onChange={(i) => {
-              setCatTabIdx(i);
-              setNewCatParent('');
-            }}
-            style={{ width: '100%', marginBottom: 12 }}
-          />
-
-          <View style={styles.addRow}>
-            <TextInput
-              value={newCatName}
-              onChangeText={setNewCatName}
-              placeholder={newCatParent ? `在「${newCatParent}」下新增二级分类` : '新增一级分类名称'}
-              placeholderTextColor={colors.textMuted}
-              style={[styles.input, { flex: 1, backgroundColor: colors.sheetInner, borderColor: colors.sheetInnerBorder, color: colors.textStrong }]}
-            />
+        onClose={() => {
+          setEditingCat1(null);
+          setEditingSubKey(null);
+          setCatModalOpen(false);
+        }}
+        title={editingCat1 ? undefined : '分类管理'}
+        headerLeft={editingCat1 ? (
+          <View style={styles.catEditHead}>
             <Pressable
+              hitSlop={8}
               onPress={() => {
-                if (!newCatName.trim()) return;
-                addCategory(catType, newCatName.trim(), newCatParent, newCatEmoji);
-                setNewCatName('');
-                hapticSuccess();
+                hapticLight();
+                setEditingCat1(null);
+                setEditingSubKey(null);
               }}
-              style={[styles.addBtn, { backgroundColor: colors.accent }]}
+              style={styles.catBackRow}
             >
-              <Text style={styles.addBtnText}>添加</Text>
+              <NativeIcon name="chevron.left" fallback={ChevronLeft} size={16} color={colors.accent} />
+              <Text style={[styles.catBackText, { color: colors.accent }]}>返回</Text>
             </Pressable>
+            <Text style={[styles.catEditTitle, { color: colors.textStrong }]} numberOfLines={1}>
+              {editingCat1}
+            </Text>
           </View>
+        ) : undefined}
+      >
+        {editingCat1 ? (
+          <ScrollView
+            contentContainerStyle={styles.modalBody}
+            showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+          >
+            {/* 一级分类名称与图标修改 */}
+            <Text style={[styles.fieldLbl, { color: colors.textMuted }]}>一级分类</Text>
+            <View style={styles.addRow}>
+              <TextInput
+                value={editCat1Name}
+                onChangeText={setEditCat1Name}
+                placeholder="一级分类名称"
+                placeholderTextColor={colors.textMuted}
+                returnKeyType="done"
+                onSubmitEditing={handleSaveCat1Rename}
+                style={[styles.input, { flex: 1, backgroundColor: colors.sheetInner, borderColor: colors.sheetInnerBorder, color: colors.textStrong }]}
+              />
+              <Pressable
+                onPress={handleSaveCat1Rename}
+                style={[styles.addBtn, { backgroundColor: colors.accent }]}
+              >
+                <Text style={styles.addBtnText}>保存</Text>
+              </Pressable>
+            </View>
 
-          <View style={styles.catAddOpts}>
-            <NativeMenuButton
-              items={[
-                { id: '', title: '作为一级分类', selected: !newCatParent },
-                ...catNames.map((c) => ({ id: c, title: `归属：${c}`, selected: newCatParent === c })),
-              ]}
-              onSelect={setNewCatParent}
-              cornerRadius={12}
-              style={styles.parentPickBtn}
-            >
-              <Text style={[styles.parentPickText, { color: colors.textStrong }]} numberOfLines={1}>
-                {newCatParent ? `归属：${newCatParent}` : '作为一级分类'}
-              </Text>
-              <NativeIcon name="chevron.down" fallback={ChevronDown} size={12} color={colors.textMuted} />
-            </NativeMenuButton>
-          </View>
-
-          {!newCatParent ? (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.emojiStrip}>
               {EMOJI_CHOICES.map((em) => {
-                const sel = newCatEmoji === em;
+                const sel = editCat1Emoji === em;
                 return (
                   <Pressable
                     key={em}
-                    onPress={() => setNewCatEmoji(em)}
+                    onPress={() => {
+                      hapticSelection();
+                      setEditCat1Emoji(em);
+                      renameCategory(catType, editingCat1, editCat1Name.trim() || editingCat1, em);
+                    }}
                     style={[
                       styles.emojiChip,
                       { backgroundColor: sel ? colors.accentSoft : colors.sheetInner, borderColor: sel ? colors.accent : 'transparent' },
@@ -421,35 +492,239 @@ export default function ProfileScreen({ navigation }) {
                 );
               })}
             </ScrollView>
-          ) : null}
 
-          <View style={styles.modalList}>
-            {catNames.map((c) => {
-              const meta = getCategoryMeta(c, '', state.customCatMeta);
-              return (
-                <View key={c} style={[styles.itemRow, { backgroundColor: colors.sheetInner, borderColor: colors.sheetInnerBorder }]}>
-                  <View style={[styles.catBadgeSmall, { backgroundColor: meta.bg }]}>
-                    <Text style={{ fontSize: 16 }}>{meta.emoji}</Text>
-                  </View>
-                  <Text style={[styles.itemName, { color: colors.textStrong }]}>{c}</Text>
-                  {catNames.length > 1 ? (
+            {/* 二级标签新增与编辑 */}
+            <Text style={[styles.fieldLbl, { color: colors.textMuted, marginTop: 10 }]}>二级标签</Text>
+            <View style={styles.addRow}>
+              <TextInput
+                value={newSubTagName}
+                onChangeText={setNewSubTagName}
+                placeholder={`在「${editingCat1}」下新增二级标签`}
+                placeholderTextColor={colors.textMuted}
+                returnKeyType="done"
+                onSubmitEditing={() => {
+                  const clean = newSubTagName.trim();
+                  if (!clean) return;
+                  if (editingSubList.includes(clean)) {
+                    Alert.alert('提示', `已存在「${clean}」`);
+                    return;
+                  }
+                  addCategory(catType, clean, editingCat1);
+                  setNewSubTagName('');
+                  hapticSuccess();
+                }}
+                style={[styles.input, { flex: 1, backgroundColor: colors.sheetInner, borderColor: colors.sheetInnerBorder, color: colors.textStrong }]}
+              />
+              <Pressable
+                onPress={() => {
+                  const clean = newSubTagName.trim();
+                  if (!clean) return;
+                  if (editingSubList.includes(clean)) {
+                    Alert.alert('提示', `已存在「${clean}」`);
+                    return;
+                  }
+                  addCategory(catType, clean, editingCat1);
+                  setNewSubTagName('');
+                  hapticSuccess();
+                }}
+                style={[styles.addBtn, { backgroundColor: colors.accent }]}
+              >
+                <Text style={styles.addBtnText}>添加</Text>
+              </Pressable>
+            </View>
+
+            <View style={styles.modalList}>
+              {editingSubList.length === 0 ? (
+                <Text style={[styles.emptySubText, { color: colors.textMuted }]}>暂无二级标签，可在上方添加</Text>
+              ) : (
+                editingSubList.map((sub) => {
+                  const isEditingThis = editingSubKey === sub;
+                  if (isEditingThis) {
+                    return (
+                      <View
+                        key={sub}
+                        style={[styles.itemRow, { backgroundColor: colors.sheetInner, borderColor: colors.accent }]}
+                      >
+                        <TextInput
+                          value={editingSubText}
+                          onChangeText={setEditingSubText}
+                          autoFocus
+                          returnKeyType="done"
+                          onSubmitEditing={handleSaveSubRename}
+                          style={[styles.subInlineInput, { color: colors.textStrong }]}
+                        />
+                        <Pressable hitSlop={8} onPress={handleSaveSubRename} style={[styles.subActionIcon, { backgroundColor: colors.accentSoft }]}>
+                          <NativeIcon name="checkmark" fallback={Check} size={14} color={colors.accent} />
+                        </Pressable>
+                        <Pressable
+                          hitSlop={8}
+                          onPress={() => {
+                            setEditingSubKey(null);
+                            setEditingSubText('');
+                          }}
+                          style={[styles.subActionIcon, { backgroundColor: colors.sunken }]}
+                        >
+                          <NativeIcon name="xmark" fallback={X} size={14} color={colors.textMuted} />
+                        </Pressable>
+                      </View>
+                    );
+                  }
+
+                  return (
                     <Pressable
-                      hitSlop={8}
+                      key={sub}
                       onPress={() => {
-                        Alert.alert('删除分类', `确定删除「${c}」吗？`, [
-                          { text: '取消', style: 'cancel' },
-                          { text: '删除', style: 'destructive', onPress: () => deleteCategory(catType, c) },
-                        ]);
+                        hapticLight();
+                        setEditingSubKey(sub);
+                        setEditingSubText(sub);
                       }}
+                      style={({ pressed }) => [
+                        styles.itemRow,
+                        { backgroundColor: colors.sheetInner, borderColor: colors.sheetInnerBorder, opacity: pressed ? 0.85 : 1 },
+                      ]}
                     >
-                      <NativeIcon name="trash" fallback={Trash2} size={15} color={colors.textMuted} />
+                      <Text style={[styles.itemName, { color: colors.textStrong }]}>{sub}</Text>
+                      <Pressable
+                        hitSlop={8}
+                        onPress={() => {
+                          hapticLight();
+                          setEditingSubKey(sub);
+                          setEditingSubText(sub);
+                        }}
+                      >
+                        <NativeIcon name="pencil" fallback={Pencil} size={14} color={colors.textMuted} />
+                      </Pressable>
+                      <Pressable
+                        hitSlop={8}
+                        onPress={() => {
+                          Alert.alert('删除二级标签', `确定删除「${sub}」吗？`, [
+                            { text: '取消', style: 'cancel' },
+                            {
+                              text: '删除',
+                              style: 'destructive',
+                              onPress: () => deleteSubCategory(catType, editingCat1, sub),
+                            },
+                          ]);
+                        }}
+                      >
+                        <NativeIcon name="trash" fallback={Trash2} size={15} color={colors.textMuted} />
+                      </Pressable>
                     </Pressable>
-                  ) : null}
-                </View>
-              );
-            })}
-          </View>
-        </ScrollView>
+                  );
+                })
+              )}
+            </View>
+          </ScrollView>
+        ) : (
+          <ScrollView contentContainerStyle={styles.modalBody} showsVerticalScrollIndicator={false}>
+            <NativeSegmentedControl
+              segments={['支出', '收入']}
+              selectedIndex={catTabIdx}
+              onChange={(i) => {
+                setCatTabIdx(i);
+                setNewCatParent('');
+              }}
+              style={{ width: '100%', marginBottom: 12 }}
+            />
+
+            <View style={styles.addRow}>
+              <TextInput
+                value={newCatName}
+                onChangeText={setNewCatName}
+                placeholder={newCatParent ? `在「${newCatParent}」下新增二级分类` : '新增一级分类名称'}
+                placeholderTextColor={colors.textMuted}
+                style={[styles.input, { flex: 1, backgroundColor: colors.sheetInner, borderColor: colors.sheetInnerBorder, color: colors.textStrong }]}
+              />
+              <Pressable
+                onPress={() => {
+                  if (!newCatName.trim()) return;
+                  addCategory(catType, newCatName.trim(), newCatParent, newCatEmoji);
+                  setNewCatName('');
+                  hapticSuccess();
+                }}
+                style={[styles.addBtn, { backgroundColor: colors.accent }]}
+              >
+                <Text style={styles.addBtnText}>添加</Text>
+              </Pressable>
+            </View>
+
+            <View style={styles.catAddOpts}>
+              <NativeMenuButton
+                items={[
+                  { id: '', title: '作为一级分类', selected: !newCatParent },
+                  ...catNames.map((c) => ({ id: c, title: `归属：${c}`, selected: newCatParent === c })),
+                ]}
+                onSelect={setNewCatParent}
+                cornerRadius={12}
+                style={styles.parentPickBtn}
+              >
+                <Text style={[styles.parentPickText, { color: colors.textStrong }]} numberOfLines={1}>
+                  {newCatParent ? `归属：${newCatParent}` : '作为一级分类'}
+                </Text>
+                <NativeIcon name="chevron.down" fallback={ChevronDown} size={12} color={colors.textMuted} />
+              </NativeMenuButton>
+            </View>
+
+            {!newCatParent ? (
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.emojiStrip}>
+                {EMOJI_CHOICES.map((em) => {
+                  const sel = newCatEmoji === em;
+                  return (
+                    <Pressable
+                      key={em}
+                      onPress={() => setNewCatEmoji(em)}
+                      style={[
+                        styles.emojiChip,
+                        { backgroundColor: sel ? colors.accentSoft : colors.sheetInner, borderColor: sel ? colors.accent : 'transparent' },
+                      ]}
+                    >
+                      <Text style={{ fontSize: 17 }}>{em}</Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            ) : null}
+
+            <View style={styles.modalList}>
+              {catNames.map((c) => {
+                const meta = getCategoryMeta(c, '', state.customCatMeta);
+                return (
+                  <Pressable
+                    key={c}
+                    onPress={() => {
+                      hapticLight();
+                      openEditCategory(c);
+                    }}
+                    style={({ pressed }) => [
+                      styles.itemRow,
+                      { backgroundColor: colors.sheetInner, borderColor: colors.sheetInnerBorder, opacity: pressed ? 0.85 : 1 },
+                    ]}
+                  >
+                    <View style={[styles.catBadgeSmall, { backgroundColor: meta.bg }]}>
+                      <Text style={{ fontSize: 16 }}>{meta.emoji}</Text>
+                    </View>
+                    <Text style={[styles.itemName, { color: colors.textStrong }]}>{c}</Text>
+                    <NativeIcon name="chevron.right" fallback={ChevronRight} size={14} color={colors.textMuted} />
+                    {catNames.length > 1 ? (
+                      <Pressable
+                        hitSlop={8}
+                        onPress={(e) => {
+                          e?.stopPropagation?.();
+                          Alert.alert('删除分类', `确定删除「${c}」吗？`, [
+                            { text: '取消', style: 'cancel' },
+                            { text: '删除', style: 'destructive', onPress: () => deleteCategory(catType, c) },
+                          ]);
+                        }}
+                      >
+                        <NativeIcon name="trash" fallback={Trash2} size={15} color={colors.textMuted} />
+                      </Pressable>
+                    ) : null}
+                  </Pressable>
+                );
+              })}
+            </View>
+          </ScrollView>
+        )}
       </GlassSheetModal>
 
       {/* AI 设置液态玻璃弹窗 */}
@@ -803,6 +1078,43 @@ const styles = StyleSheet.create({
     height: 36,
     borderRadius: 11,
     borderWidth: 1.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  catEditHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  catBackRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+  },
+  catBackText: {
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  catEditTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    flexShrink: 1,
+  },
+  emptySubText: {
+    fontSize: 13,
+    textAlign: 'center',
+    paddingVertical: 18,
+  },
+  subInlineInput: {
+    flex: 1,
+    fontSize: 14.5,
+    fontWeight: '600',
+    paddingVertical: 0,
+  },
+  subActionIcon: {
+    width: 28,
+    height: 28,
+    borderRadius: 9,
     alignItems: 'center',
     justifyContent: 'center',
   },

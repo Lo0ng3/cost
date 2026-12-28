@@ -393,6 +393,89 @@ export function CostProvider({ children }) {
     });
   }, [mutateState]);
 
+  const renameCategory = useCallback((type, oldCat1, newCat1, newEmoji) => {
+    const cleanNew = String(newCat1 || '').trim();
+    if (!oldCat1 || !cleanNew) return false;
+    let renamed = false;
+    mutateState((prev) => {
+      const oldTree = prev.categories[type] || {};
+      if (!(oldCat1 in oldTree)) return prev;
+      if (cleanNew !== oldCat1 && cleanNew in oldTree) return prev;
+
+      const nextTree = {};
+      for (const [k, subs] of Object.entries(oldTree)) {
+        nextTree[k === oldCat1 ? cleanNew : k] = subs;
+      }
+
+      const nextMeta = { ...prev.customCatMeta };
+      const existingMeta = nextMeta[oldCat1];
+      if (cleanNew !== oldCat1) delete nextMeta[oldCat1];
+      if (newEmoji) {
+        nextMeta[cleanNew] = {
+          bg: existingMeta?.bg || 'rgba(29,99,237,0.13)',
+          color: existingMeta?.color || '#1D63ED',
+          emoji: newEmoji,
+        };
+      } else if (existingMeta) {
+        nextMeta[cleanNew] = existingMeta;
+      }
+
+      const nextTxs = cleanNew === oldCat1
+        ? prev.transactions
+        : prev.transactions.map((t) => (
+          t.type === type && t.cat1 === oldCat1 ? { ...t, cat1: cleanNew } : t
+        ));
+
+      renamed = true;
+      return {
+        ...prev,
+        categories: { ...prev.categories, [type]: nextTree },
+        customCatMeta: nextMeta,
+        transactions: nextTxs,
+      };
+    });
+    return renamed;
+  }, [mutateState]);
+
+  const renameSubCategory = useCallback((type, cat1, oldCat2, newCat2) => {
+    const cleanNew = String(newCat2 || '').trim();
+    if (!cat1 || !oldCat2 || !cleanNew || cleanNew === oldCat2) return false;
+    let updated = false;
+    mutateState((prev) => {
+      const oldTree = prev.categories[type] || {};
+      const subs = oldTree[cat1];
+      if (!Array.isArray(subs) || !subs.includes(oldCat2) || subs.includes(cleanNew)) return prev;
+
+      const nextSubs = subs.map((s) => (s === oldCat2 ? cleanNew : s));
+      const nextTxs = prev.transactions.map((t) => (
+        t.type === type && t.cat1 === cat1 && t.cat2 === oldCat2 ? { ...t, cat2: cleanNew } : t
+      ));
+      updated = true;
+      return {
+        ...prev,
+        categories: { ...prev.categories, [type]: { ...oldTree, [cat1]: nextSubs } },
+        transactions: nextTxs,
+      };
+    });
+    return updated;
+  }, [mutateState]);
+
+  const deleteSubCategory = useCallback((type, cat1, cat2) => {
+    if (!cat1 || !cat2) return;
+    mutateState((prev) => {
+      const oldTree = prev.categories[type] || {};
+      const subs = oldTree[cat1];
+      if (!Array.isArray(subs)) return prev;
+      return {
+        ...prev,
+        categories: {
+          ...prev.categories,
+          [type]: { ...oldTree, [cat1]: subs.filter((s) => s !== cat2) },
+        },
+      };
+    });
+  }, [mutateState]);
+
   const updateAiConfig = useCallback((patch) => {
     mutateState((prev) => ({ ...prev, aiConfig: { ...prev.aiConfig, ...patch } }));
   }, [mutateState]);
@@ -498,13 +581,16 @@ export function CostProvider({ children }) {
     deleteLedger,
     addCategory,
     deleteCategory,
+    renameCategory,
+    renameSubCategory,
+    deleteSubCategory,
     updateAiConfig,
     applyImportedResult,
   }), [
     state, hydrated, hideFlags, toggleHide, activeLedger, assetTotals, monthlyHistory,
     commitDrafts, updateTransaction, deleteTransaction, updateTransfer, deleteTransfer,
     calibrateAccount, addAccount, addLedger, deleteLedger, addCategory, deleteCategory,
-    updateAiConfig, applyImportedResult,
+    renameCategory, renameSubCategory, deleteSubCategory, updateAiConfig, applyImportedResult,
   ]);
 
   return <CostContext.Provider value={value}>{children}</CostContext.Provider>;

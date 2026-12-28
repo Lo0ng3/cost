@@ -1,7 +1,14 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, StyleSheet, Text, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ActivityIndicator, Alert, Keyboard, Pressable, StyleSheet, Text, useWindowDimensions, View,
+} from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import Reanimated, {
+  Easing, runOnJS, useAnimatedStyle, useSharedValue, withSpring, withTiming,
+} from 'react-native-reanimated';
 import HomeTab from './HomeTab';
 import StatsTab from './StatsTab';
+import ProfileScreen from './ProfileScreen';
 import BottomDock from '../components/BottomDock';
 import ManualEntrySheet from '../components/ManualEntrySheet';
 import AiConfirmSheet from '../components/AiConfirmSheet';
@@ -12,14 +19,122 @@ import { useCost } from '../store/CostContext';
 import { parseBookkeeping } from '../utils/aiParser';
 import { currentMonthStr, todayStr } from '../utils/format';
 
+const SIDEBAR_SPRING = { stiffness: 230, damping: 24, mass: 0.7 };
+
 export default function MainScreen({ navigation }) {
   const { colors, isDark } = useTheme();
   const { state, activeLedger } = useCost();
+  const { width: winW } = useWindowDimensions();
 
   const [activeTab, setActiveTab] = useState('home'); // 'home' | 'stats'
   const [homeMonth, setHomeMonth] = useState(currentMonthStr());
   const [statsMonth, setStatsMonth] = useState(currentMonthStr());
   const [dockExpanded, setDockExpanded] = useState(false);
+
+  // 「我的」从左侧展开（延续印记左滑展开 + 120fps 跟手左滑/左边缘右滑关闭）
+  const [profileOpen, setProfileOpen] = useState(false);
+  const sidebarWidthSV = useSharedValue(winW);
+  const sidebarX = useSharedValue(-winW);
+  const sidebarOverlayOpacity = useSharedValue(0);
+  const sidebarLeftEdge = useSharedValue(false);
+  const sidebarDragging = useSharedValue(false);
+  const sidebarDismissed = useSharedValue(false);
+
+  useEffect(() => {
+    sidebarWidthSV.value = winW;
+    if (!profileOpen) sidebarX.value = -winW;
+  }, [winW, profileOpen, sidebarWidthSV, sidebarX]);
+
+  const finishProfileClose = useCallback(() => {
+    setProfileOpen(false);
+  }, []);
+
+  const toggleProfile = useCallback((open) => {
+    if (open) {
+      Keyboard.dismiss();
+      setDockExpanded(false);
+      if (sidebarX.value > 0) sidebarX.value = -sidebarWidthSV.value;
+    }
+    setProfileOpen(open);
+    sidebarX.value = withSpring(open ? 0 : -sidebarWidthSV.value, SIDEBAR_SPRING);
+    sidebarOverlayOpacity.value = withTiming(open ? 1 : 0, { duration: 150 });
+  }, [sidebarX, sidebarWidthSV, sidebarOverlayOpacity]);
+
+  const sidebarPanGesture = useMemo(() => (
+    Gesture.Pan()
+      .enabled(profileOpen)
+      .activeOffsetX([-14, 14])
+      .failOffsetY([-14, 14])
+      .onBegin((e) => {
+        'worklet';
+        sidebarLeftEdge.value = e.x <= 40;
+        sidebarDragging.value = false;
+        sidebarDismissed.value = false;
+      })
+      .onStart(() => {
+        'worklet';
+        sidebarDragging.value = true;
+      })
+      .onUpdate((e) => {
+        'worklet';
+        const w = sidebarWidthSV.value;
+        if (e.translationX < 0) {
+          const tx = Math.max(-w, Math.min(0, e.translationX));
+          sidebarX.value = tx;
+          sidebarOverlayOpacity.value = Math.max(0, 1 + tx / w);
+        } else if (sidebarLeftEdge.value && e.translationX > 0) {
+          const tx = Math.min(w, Math.max(0, e.translationX));
+          sidebarX.value = tx;
+          sidebarOverlayOpacity.value = Math.max(0, 1 - tx / w);
+        } else {
+          sidebarX.value = 0;
+          sidebarOverlayOpacity.value = 1;
+        }
+      })
+      .onEnd((e) => {
+        'worklet';
+        const w = sidebarWidthSV.value;
+        const curX = sidebarX.value;
+        if (curX < 0 && (curX < -w * 0.22 || e.velocityX < -420)) {
+          sidebarDismissed.value = true;
+          sidebarX.value = withSpring(-w, { stiffness: 260, damping: 26, mass: 0.65, velocity: e.velocityX });
+          sidebarOverlayOpacity.value = withTiming(0, { duration: 150 });
+          runOnJS(finishProfileClose)();
+          return;
+        }
+        if (curX > 0 && (curX > w * 0.22 || e.velocityX > 420)) {
+          sidebarDismissed.value = true;
+          sidebarX.value = withTiming(w, { duration: 180, easing: Easing.out(Easing.cubic) }, (finished) => {
+            if (finished) sidebarX.value = -w;
+          });
+          sidebarOverlayOpacity.value = withTiming(0, { duration: 150 });
+          runOnJS(finishProfileClose)();
+          return;
+        }
+        sidebarX.value = withSpring(0, SIDEBAR_SPRING);
+        sidebarOverlayOpacity.value = withTiming(1, { duration: 120 });
+      })
+      .onFinalize(() => {
+        'worklet';
+        const wasDragging = sidebarDragging.value;
+        sidebarDragging.value = false;
+        if (wasDragging && !sidebarDismissed.value && sidebarX.value !== 0) {
+          sidebarX.value = withSpring(0, SIDEBAR_SPRING);
+          sidebarOverlayOpacity.value = withTiming(1, { duration: 120 });
+        }
+      })
+  ), [
+    profileOpen, sidebarLeftEdge, sidebarDragging, sidebarDismissed, sidebarWidthSV,
+    sidebarX, sidebarOverlayOpacity, finishProfileClose,
+  ]);
+
+  const sidebarOverlayStyle = useAnimatedStyle(() => ({
+    opacity: sidebarOverlayOpacity.value,
+  }));
+
+  const sidebarAnimStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: sidebarX.value }],
+  }));
 
   const [manualVisible, setManualVisible] = useState(false);
   const [manualMode, setManualMode] = useState('expense');
@@ -83,7 +198,7 @@ export default function MainScreen({ navigation }) {
         <HomeTab
           month={homeMonth}
           onMonthChange={setHomeMonth}
-          onOpenProfile={() => navigation.navigate('Profile')}
+          onOpenProfile={() => toggleProfile(true)}
           onEditTx={setEditingTx}
         />
       </View>
@@ -92,7 +207,7 @@ export default function MainScreen({ navigation }) {
         <StatsTab
           month={statsMonth}
           onMonthChange={setStatsMonth}
-          onOpenProfile={() => navigation.navigate('Profile')}
+          onOpenProfile={() => toggleProfile(true)}
           onOpenCategoryDetail={(params) => navigation.navigate('CategoryDetail', params)}
           onEditTx={setEditingTx}
         />
@@ -116,6 +231,25 @@ export default function MainScreen({ navigation }) {
         onOpenManual={handleOpenManual}
         onSubmitText={handleSubmitAI}
       />
+
+      {/* 「我的」从左侧展开的整屏侧边抽屉页 */}
+      {profileOpen ? (
+        <Reanimated.View style={[styles.sidebarOverlay, { backgroundColor: colors.scrim }, sidebarOverlayStyle]}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => toggleProfile(false)} />
+        </Reanimated.View>
+      ) : null}
+      <GestureDetector gesture={sidebarPanGesture}>
+        <Reanimated.View
+          pointerEvents={profileOpen ? 'auto' : 'none'}
+          style={[styles.sidebar, { width: winW, backgroundColor: colors.bg }, sidebarAnimStyle]}
+        >
+          <ProfileScreen
+            navigation={navigation}
+            onClose={() => toggleProfile(false)}
+            parentPanGesture={sidebarPanGesture}
+          />
+        </Reanimated.View>
+      </GestureDetector>
 
       <ManualEntrySheet
         visible={manualVisible}
@@ -153,7 +287,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: 0,
     right: 0,
-    bottom: 138,
+    bottom: 146,
     alignItems: 'center',
     zIndex: 42,
   },
@@ -171,5 +305,16 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '600',
     zIndex: 2,
+  },
+  sidebarOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    zIndex: 55,
+  },
+  sidebar: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    left: 0,
+    zIndex: 60,
   },
 });
