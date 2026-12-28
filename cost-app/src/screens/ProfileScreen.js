@@ -4,10 +4,10 @@ import {
 } from 'react-native';
 import * as Sharing from 'expo-sharing';
 import {
-  BookOpen, ChevronDown, ChevronRight, Download, Eye, EyeOff, FolderTree, RefreshCw, Sparkles, Trash2, Upload,
+  BookOpen, ChevronDown, ChevronRight, Download, FolderTree, RefreshCw, Sparkles, Trash2, Upload,
 } from 'lucide-react-native';
 import { BackGlassButton, TopBar } from '../components/TopBar';
-import EyeToggleButton from '../components/EyeToggleButton';
+import EyeToggleButton, { SleekEyeIcon } from '../components/EyeToggleButton';
 import GlassButton from '../components/GlassButton';
 import NativeSegmentedControl from '../components/NativeSegmentedControl';
 import NativeMenuButton from '../components/NativeMenuButton';
@@ -150,7 +150,7 @@ export default function ProfileScreen({ navigation }) {
                   e?.stopPropagation?.();
                   toggleHide('assets');
                 }}
-                size={24}
+                size={16}
               />
             </View>
             <View style={styles.assetMore}>
@@ -544,12 +544,7 @@ export default function ProfileScreen({ navigation }) {
               style={[styles.keyInput, { color: colors.textStrong }]}
             />
             <Pressable onPress={() => setShowKey((v) => !v)} hitSlop={8}>
-              <NativeIcon
-                name={showKey ? 'eye.slash' : 'eye'}
-                fallback={showKey ? EyeOff : Eye}
-                size={16}
-                color={colors.textMuted}
-              />
+              <SleekEyeIcon hidden={!showKey} size={17} color={colors.textMuted} />
             </Pressable>
           </View>
 

@@ -113,7 +113,7 @@ export default function AssetsScreen({ navigation }) {
           <View style={styles.heroHead}>
             <View style={styles.heroLblRow}>
               <Text style={[styles.heroLbl, { color: colors.textMuted }]}>净资产</Text>
-              <EyeToggleButton hidden={hideFlags.assets} onPress={() => toggleHide('assets')} size={24} />
+              <EyeToggleButton hidden={hideFlags.assets} onPress={() => toggleHide('assets')} size={16} />
             </View>
             {!hideFlags.assets && monthDelta !== 0 ? (
               <View style={[styles.deltaTag, { backgroundColor: monthDelta > 0 ? colors.greenSoft : colors.dangerSoft }]}>

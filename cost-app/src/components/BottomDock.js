@@ -5,7 +5,7 @@ import {
 import { requireNativeViewManager } from 'expo-modules-core';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Reanimated, {
-  useAnimatedStyle, useSharedValue, withSpring, withTiming,
+  FadeInDown, FadeOutDown, useAnimatedStyle, useSharedValue, withSpring, withTiming,
 } from 'react-native-reanimated';
 import { ArrowLeftRight, ArrowUp, Home, Maximize2, Mic, Plus, Target } from 'lucide-react-native';
 import LiquidGlassSurface from './LiquidGlassSurface';
@@ -177,26 +177,37 @@ export default function BottomDock({
   const bottomPad = Math.max(16, insets.bottom + 4);
   const canSend = text.trim().length > 0;
   const tabIndex = activeTab === 'stats' ? 1 : 0;
+  const showInput = activeTab !== 'stats';
+
+  useEffect(() => {
+    if (!showInput && expanded) {
+      onExpandChange?.(false);
+    }
+  }, [showInput, expanded, onExpandChange]);
 
   return (
     <>
       {/* 背景轻遮罩（展开语音/文字卡片时平滑淡入） */}
-      <Reanimated.View
-        pointerEvents={expanded ? 'auto' : 'none'}
-        style={[StyleSheet.absoluteFill, styles.scrim, { backgroundColor: colors.scrim }, scrimStyle]}
-      >
-        <Pressable style={StyleSheet.absoluteFill} onPress={handleCollapse} />
-      </Reanimated.View>
+      {showInput ? (
+        <Reanimated.View
+          pointerEvents={expanded ? 'auto' : 'none'}
+          style={[StyleSheet.absoluteFill, styles.scrim, { backgroundColor: colors.scrim }, scrimStyle]}
+        >
+          <Pressable style={StyleSheet.absoluteFill} onPress={handleCollapse} />
+        </Reanimated.View>
+      ) : null}
 
       <View pointerEvents="box-none" style={[styles.dockWrap, { paddingBottom: bottomPad }]}>
-        {/* 上层：液态玻璃 AI 输入胶囊 — 点击向上自然弹性展开 */}
-        <Reanimated.View
-          style={[
-            styles.morphOuter,
-            { shadowColor: colors.shadow, shadowOpacity: isDark ? 0.42 : 0.14 },
-            morphShellStyle,
-          ]}
-        >
+        {/* 上层：液态玻璃 AI 输入胶囊 — 仅在记账页显示，统计页不放记账入口 */}
+        {showInput ? (
+          <Reanimated.View entering={FadeInDown.duration(180)} exiting={FadeOutDown.duration(140)}>
+            <Reanimated.View
+              style={[
+                styles.morphOuter,
+                { shadowColor: colors.shadow, shadowOpacity: isDark ? 0.42 : 0.14 },
+                morphShellStyle,
+              ]}
+            >
           <View
             style={[
               styles.morphInner,
@@ -319,7 +330,9 @@ export default function BottomDock({
               </View>
             </Reanimated.View>
           </View>
-        </Reanimated.View>
+            </Reanimated.View>
+          </Reanimated.View>
+        ) : null}
 
         {/* 下层：记账 & 统计 两项原生液态玻璃导航（键盘弹起时自动隐藏） */}
         {kbHeight === 0 ? (

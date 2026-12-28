@@ -120,7 +120,7 @@ export default function StatsTab({
             <View style={styles.sumCell}>
               <View style={styles.cellHead}>
                 <Text style={[styles.cellLbl, { color: colors.textMuted }]}>支出</Text>
-                <EyeToggleButton hidden={hideFlags.expense} onPress={() => toggleHide('expense')} size={22} />
+                <EyeToggleButton hidden={hideFlags.expense} onPress={() => toggleHide('expense')} size={15} />
               </View>
               <Text style={[styles.cellVal, { color: colors.accent }]} numberOfLines={1} adjustsFontSizeToFit>
                 {fmtMoney(monthExp, hideFlags.expense)}
@@ -132,7 +132,7 @@ export default function StatsTab({
             <View style={styles.sumCell}>
               <View style={styles.cellHead}>
                 <Text style={[styles.cellLbl, { color: colors.textMuted }]}>收入</Text>
-                <EyeToggleButton hidden={hideFlags.income} onPress={() => toggleHide('income')} size={22} />
+                <EyeToggleButton hidden={hideFlags.income} onPress={() => toggleHide('income')} size={15} />
               </View>
               <Text style={[styles.cellVal, { color: colors.orange }]} numberOfLines={1} adjustsFontSizeToFit>
                 {fmtMoney(monthInc, hideFlags.income)}
@@ -340,7 +340,7 @@ const styles = StyleSheet.create({
   },
   content: {
     paddingHorizontal: 16,
-    paddingBottom: 156,
+    paddingBottom: 96,
     gap: 12,
   },
   titleRow: {

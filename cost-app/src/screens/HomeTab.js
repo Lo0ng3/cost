@@ -138,7 +138,7 @@ export default function HomeTab({ month, onMonthChange, onOpenProfile, onEditTx 
                 <EyeToggleButton
                   hidden={hideFlags.expense}
                   onPress={() => toggleHide('expense')}
-                  size={24}
+                  size={16}
                 />
               </View>
               <Text style={[styles.summaryVal, { color: colors.textStrong }]} numberOfLines={1} adjustsFontSizeToFit>
@@ -154,7 +154,7 @@ export default function HomeTab({ month, onMonthChange, onOpenProfile, onEditTx 
                 <EyeToggleButton
                   hidden={hideFlags.income}
                   onPress={() => toggleHide('income')}
-                  size={24}
+                  size={16}
                 />
               </View>
               <Text style={[styles.summaryVal, { color: colors.green }]} numberOfLines={1} adjustsFontSizeToFit>
