@@ -1,0 +1,51 @@
+{
+  "expo": {
+    "name": "指光记账",
+    "slug": "cost-app",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/images/icon.png",
+    "scheme": "costapp",
+    "userInterfaceStyle": "automatic",
+    "newArchEnabled": true,
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.zhiguang.costapp",
+      "buildNumber": "1",
+      "infoPlist": {
+        "CFBundleDevelopmentRegion": "zh_CN",
+        "CFBundleLocalizations": ["zh-Hans"],
+        "NSMicrophoneUsageDescription": "需要使用麦克风进行语音记账。",
+        "NSSpeechRecognitionUsageDescription": "需要使用系统语音识别将口述内容转为文字记账。",
+        "UIFileSharingEnabled": true,
+        "LSSupportsOpeningDocumentsInPlace": true,
+        "ITSAppUsesNonExemptEncryption": false
+      }
+    },
+    "android": {
+      "package": "com.zhiguang.costapp",
+      "versionCode": 1,
+      "edgeToEdgeEnabled": true,
+      "adaptiveIcon": {
+        "backgroundColor": "#1554D1",
+        "foregroundImage": "./assets/images/icon.png"
+      }
+    },
+    "plugins": [
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/images/splash-light.png",
+          "imageWidth": 180,
+          "resizeMode": "contain",
+          "backgroundColor": "#F4F6F9",
+          "dark": {
+            "image": "./assets/images/splash-dark.png",
+            "backgroundColor": "#0B0D11"
+          }
+        }
+      ],
+      "@react-native-community/datetimepicker"
+    ]
+  }
+}

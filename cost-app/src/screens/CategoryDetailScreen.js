@@ -1,0 +1,442 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ArrowLeftRight, ChevronRight } from 'lucide-react-native';
+import { BackGlassButton, TopBar } from '../components/TopBar';
+import GlassButton from '../components/GlassButton';
+import NativeMenuButton from '../components/NativeMenuButton';
+import NativeIcon from '../components/NativeIcon';
+import { DonutChart } from '../components/Charts';
+import TransactionRow from '../components/TransactionRow';
+import { TxEditSheet } from '../components/TxEditSheet';
+import { useTheme } from '../theme/ThemeProvider';
+import { useCost } from '../store/CostContext';
+import { DONUT_COLORS_EXP, DONUT_COLORS_INC, getCategoryMeta } from '../data/defaults';
+import { rawMoney } from '../utils/format';
+import { hapticSelection } from '../utils/haptics';
+
+// 统计二级下钻页（对齐参考图 4）：展示一级分类下的二级分类构成 + 每日趋势 + 一键查看一级下全部交易
+export default function CategoryDetailScreen({ route, navigation }) {
+  const { colors } = useTheme();
+  const { state, activeLedger } = useCost();
+
+  const statsType = route.params?.statsType || 'expense';
+  const statsMonth = route.params?.statsMonth || '2026-12';
+  const [cat1, setCat1] = useState(route.params?.cat1 || '餐饮');
+  const [selectedDay, setSelectedDay] = useState(null);
+  const [editingTx, setEditingTx] = useState(null);
+
+  const isExp = statsType === 'expense';
+  const palette = isExp ? DONUT_COLORS_EXP : DONUT_COLORS_INC;
+  const barColor = isExp ? colors.accent : colors.green;
+
+  const monthTypeTxs = useMemo(() => (
+    state.transactions.filter((t) => (
+      t.includeStats
+      && t.type === statsType
+      && t.date?.startsWith(statsMonth)
+      && (activeLedger === 'all' || t.ledger === activeLedger)
+    ))
+  ), [state.transactions, statsType, statsMonth, activeLedger]);
+
+  // 当月有记录的所有一级分类（供顶部居中下拉切换）
+  const availableCat1s = useMemo(() => {
+    const map = new Map();
+    for (const t of monthTypeTxs) {
+      const k = t.cat1 || (isExp ? '其他支出' : '其他收入');
+      map.set(k, (map.get(k) || 0) + t.amount);
+    }
+    if (!map.has(cat1)) map.set(cat1, 0);
+    return [...map.entries()].sort((a, b) => b[1] - a[1]).map(([name]) => name);
+  }, [monthTypeTxs, cat1, isExp]);
+
+  const catTxs = useMemo(() => (
+    monthTypeTxs.filter((t) => t.cat1 === cat1)
+  ), [monthTypeTxs, cat1]);
+
+  const total = useMemo(() => (
+    Math.round(catTxs.reduce((s, t) => s + t.amount, 0) * 100) / 100
+  ), [catTxs]);
+
+  // 按二级分类聚合（无二级归入「其他」）
+  const subGroups = useMemo(() => {
+    const map = new Map();
+    for (const t of catTxs) {
+      const raw = t.cat2 || '';
+      const label = raw || '其他';
+      if (!map.has(raw)) map.set(raw, { rawCat2: raw, label, sum: 0, count: 0 });
+      const entry = map.get(raw);
+      entry.sum = Math.round((entry.sum + t.amount) * 100) / 100;
+      entry.count += 1;
+    }
+    return [...map.values()].sort((a, b) => b.sum - a.sum);
+  }, [catTxs]);
+
+  // 每日趋势数据
+  const dailyModel = useMemo(() => {
+    const [y, m] = statsMonth.split('-').map(Number);
+    const daysInMonth = new Date(y, m, 0).getDate();
+    const byDay = Array.from({ length: daysInMonth }, (_, i) => ({
+      day: i + 1,
+      date: `${statsMonth}-${String(i + 1).padStart(2, '0')}`,
+      sum: 0,
+      items: [],
+    }));
+    for (const t of catTxs) {
+      const d = Number(t.date.slice(8, 10));
+      if (d >= 1 && d <= daysInMonth) {
+        byDay[d - 1].sum = Math.round((byDay[d - 1].sum + t.amount) * 100) / 100;
+        byDay[d - 1].items.push(t);
+      }
+    }
+    const maxV = Math.max(...byDay.map((d) => d.sum), 1);
+    return { byDay, maxV, monthNum: m };
+  }, [catTxs, statsMonth]);
+
+  useEffect(() => {
+    const highest = [...dailyModel.byDay].sort((a, b) => b.sum - a.sum)[0];
+    setSelectedDay(highest && highest.sum > 0 ? highest.day : 1);
+  }, [cat1, statsMonth, dailyModel.byDay]);
+
+  const activeDayEntry = dailyModel.byDay[(selectedDay || 1) - 1] || dailyModel.byDay[0];
+
+  const openTxsScreen = (cat2Filter = '__all__') => {
+    navigation.navigate('CategoryTxs', {
+      cat1,
+      cat2: cat2Filter,
+      statsType,
+      statsMonth,
+    });
+  };
+
+  return (
+    <View style={[styles.root, { backgroundColor: colors.bg }]}>
+      <TopBar
+        left={<BackGlassButton onPress={() => navigation.goBack()} />}
+        center={(
+          <NativeMenuButton
+            items={availableCat1s.map((c) => ({ id: c, title: c, selected: c === cat1 }))}
+            onSelect={setCat1}
+            cornerRadius={17}
+            style={styles.centerMenuBtn}
+          >
+            <Text style={[styles.centerMenuText, { color: colors.textStrong }]} numberOfLines={1}>{cat1}</Text>
+            <NativeIcon name="arrow.left.arrow.right" fallback={ArrowLeftRight} size={13} color={colors.textSecondary} />
+          </NativeMenuButton>
+        )}
+        right={(
+          <GlassButton
+            onPress={() => openTxsScreen('__all__')}
+            cornerRadius={17}
+            contentStyle={styles.detailPill}
+          >
+            <Text style={[styles.detailPillText, { color: colors.textStrong }]}>明细</Text>
+          </GlassButton>
+        )}
+      />
+
+      <ScrollView style={styles.scroll} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+        {/* 二级分类构成卡 */}
+        <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
+          <View style={styles.cardHead}>
+            <Text style={[styles.cardTitle, { color: colors.textStrong }]}>
+              {isExp ? '支出分类构成' : '收入分类构成'}
+            </Text>
+            <Pressable
+              onPress={() => {
+                hapticSelection();
+                openTxsScreen('__all__');
+              }}
+              style={styles.allBtn}
+            >
+              <Text style={[styles.allBtnText, { color: colors.accent }]}>全部交易</Text>
+              <NativeIcon name="chevron.right" fallback={ChevronRight} size={13} color={colors.accent} />
+            </Pressable>
+          </View>
+
+          <DonutChart
+            items={subGroups}
+            total={total}
+            centerLabel={isExp ? '本月支出' : '本月收入'}
+            hideTotal={false}
+            palette={palette}
+          />
+
+          <View style={styles.subList}>
+            {subGroups.map((row, idx) => {
+              const pct = total > 0 ? (row.sum / total) * 100 : 0;
+              const meta = getCategoryMeta(cat1, row.rawCat2, state.customCatMeta);
+              const col = palette[idx % palette.length];
+              return (
+                <Pressable
+                  key={row.label}
+                  onPress={() => {
+                    hapticSelection();
+                    openTxsScreen(row.rawCat2);
+                  }}
+                  style={({ pressed }) => [
+                    styles.subRow,
+                    pressed && { backgroundColor: colors.sunken },
+                    idx < subGroups.length - 1 && { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.divider },
+                  ]}
+                >
+                  <View style={[styles.badge, { backgroundColor: meta.bg }]}>
+                    <Text style={{ fontSize: 17 }}>{meta.emoji}</Text>
+                  </View>
+                  <View style={styles.subMid}>
+                    <View style={styles.subTopLine}>
+                      <Text style={[styles.subName, { color: colors.textStrong }]}>{row.label}</Text>
+                      <Text style={[styles.subPct, { color: colors.textMuted }]}>{pct.toFixed(2)}%</Text>
+                    </View>
+                    <View style={[styles.barTrack, { backgroundColor: colors.sunken }]}>
+                      <View style={[styles.barFill, { width: `${Math.max(3, pct)}%`, backgroundColor: col }]} />
+                    </View>
+                  </View>
+                  <View style={styles.subRight}>
+                    <Text style={[styles.subAmt, { color: colors.textStrong }]}>{rawMoney(row.sum)}</Text>
+                    <Text style={[styles.subCnt, { color: colors.textMuted }]}>{row.count}笔</Text>
+                  </View>
+                  <NativeIcon name="chevron.right" fallback={ChevronRight} size={14} color={colors.textMuted} />
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+
+        {/* 每日趋势卡 */}
+        <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
+          <Text style={[styles.cardTitle, { color: colors.textStrong }]}>
+            {isExp ? '每日支出趋势' : '每日收入趋势'}
+          </Text>
+
+          {activeDayEntry ? (
+            <Pressable
+              onPress={() => openTxsScreen('__all__')}
+              style={[styles.dayPill, { backgroundColor: colors.sunken }]}
+            >
+              <Text style={[styles.dayPillText, { color: colors.textStrong }]}>
+                {activeDayEntry.day}/{dailyModel.monthNum} {isExp ? '支出' : '收入'} {rawMoney(activeDayEntry.sum)}
+              </Text>
+              <NativeIcon name="chevron.right" fallback={ChevronRight} size={12} color={colors.textMuted} />
+            </Pressable>
+          ) : null}
+
+          <View style={styles.dailyBars}>
+            {dailyModel.byDay.map((d) => {
+              const active = d.day === selectedDay;
+              const h = d.sum > 0 ? Math.max(5, Math.round((d.sum / dailyModel.maxV) * 78)) : 3;
+              return (
+                <Pressable
+                  key={d.date}
+                  onPress={() => {
+                    hapticSelection();
+                    setSelectedDay(d.day);
+                  }}
+                  style={styles.dailyCol}
+                >
+                  <View style={[styles.dailyBarTrack, { backgroundColor: colors.sunken }]}>
+                    <View
+                      style={[
+                        styles.dailyBarFill,
+                        {
+                          height: h,
+                          backgroundColor: d.sum > 0 ? barColor : 'transparent',
+                          opacity: active ? 1 : 0.45,
+                        },
+                      ]}
+                    />
+                  </View>
+                </Pressable>
+              );
+            })}
+          </View>
+          <View style={styles.dailyAxis}>
+            <Text style={[styles.axisText, { color: colors.textMuted }]}>1日</Text>
+            <Text style={[styles.axisText, { color: colors.textMuted }]}>15日</Text>
+            <Text style={[styles.axisText, { color: colors.textMuted }]}>{dailyModel.byDay.length}日</Text>
+          </View>
+
+          {activeDayEntry?.items?.length > 0 ? (
+            <View style={[styles.dayTxsBox, { borderTopColor: colors.divider }]}>
+              {activeDayEntry.items.map((tx, idx) => (
+                <TransactionRow
+                  key={tx.id}
+                  item={tx}
+                  customCatMeta={state.customCatMeta}
+                  isLast={idx === activeDayEntry.items.length - 1}
+                  onPress={setEditingTx}
+                />
+              ))}
+            </View>
+          ) : null}
+        </View>
+      </ScrollView>
+
+      <TxEditSheet transaction={editingTx} onClose={() => setEditingTx(null)} />
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+  },
+  centerMenuBtn: {
+    height: 34,
+    paddingHorizontal: 14,
+  },
+  centerMenuText: {
+    fontSize: 15,
+    fontWeight: '700',
+    marginRight: 6,
+    maxWidth: 140,
+  },
+  detailPill: {
+    height: 34,
+    paddingHorizontal: 12,
+  },
+  detailPillText: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  scroll: {
+    flex: 1,
+  },
+  content: {
+    paddingHorizontal: 16,
+    paddingTop: 8,
+    paddingBottom: 42,
+    gap: 12,
+  },
+  card: {
+    borderRadius: 20,
+    borderWidth: StyleSheet.hairlineWidth,
+    padding: 15,
+  },
+  cardHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 6,
+  },
+  cardTitle: {
+    fontSize: 15.5,
+    fontWeight: '700',
+  },
+  allBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+  },
+  allBtnText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+  },
+  subList: {
+    marginTop: 8,
+  },
+  subRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 11,
+    paddingHorizontal: 4,
+    borderRadius: 12,
+    gap: 10,
+  },
+  badge: {
+    width: 36,
+    height: 36,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  subMid: {
+    flex: 1,
+    gap: 6,
+  },
+  subTopLine: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    gap: 6,
+  },
+  subName: {
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  subPct: {
+    fontSize: 11.5,
+    fontVariant: ['tabular-nums'],
+  },
+  barTrack: {
+    height: 5,
+    borderRadius: 3,
+    overflow: 'hidden',
+  },
+  barFill: {
+    height: '100%',
+    borderRadius: 3,
+  },
+  subRight: {
+    alignItems: 'flex-end',
+    marginRight: 2,
+  },
+  subAmt: {
+    fontSize: 14.5,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  subCnt: {
+    fontSize: 11,
+    marginTop: 2,
+  },
+  dayPill: {
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 14,
+    marginTop: 10,
+    marginBottom: 12,
+  },
+  dayPillText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
+  dailyBars: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    height: 82,
+    gap: 3,
+  },
+  dailyCol: {
+    flex: 1,
+    height: '100%',
+    justifyContent: 'flex-end',
+  },
+  dailyBarTrack: {
+    flex: 1,
+    borderRadius: 3,
+    justifyContent: 'flex-end',
+    overflow: 'hidden',
+  },
+  dailyBarFill: {
+    width: '100%',
+    borderRadius: 3,
+  },
+  dailyAxis: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginTop: 6,
+  },
+  axisText: {
+    fontSize: 10.5,
+  },
+  dayTxsBox: {
+    marginTop: 12,
+    paddingTop: 6,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    marginHorizontal: -10,
+  },
+});

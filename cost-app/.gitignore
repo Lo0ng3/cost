@@ -1,0 +1,10 @@
+node_modules/
+.expo/
+/ios/
+/android/
+/dist/
+/.verify-dist/
+*.ipa
+*.jks
+*.log
+.DS_Store
