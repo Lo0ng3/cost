@@ -1,14 +1,14 @@
 # 个人历史账单数据与本地预览原型（含真实导出样本）默认不提交到仓库，避免隐私泄露
-data/
-demo/
+/data/
+/demo/
 
 # 构建产物与临时目录
-cost-app/node_modules/
-cost-app/.expo/
-cost-app/ios/
-cost-app/android/
-cost-app/dist/
-cost-app/.verify-dist/
+/cost-app/node_modules/
+/cost-app/.expo/
+/cost-app/ios/
+/cost-app/android/
+/cost-app/dist/
+/cost-app/.verify-dist/
 *.ipa
 *.log
 .DS_Store
