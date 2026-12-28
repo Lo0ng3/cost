@@ -10,12 +10,13 @@ on:
   workflow_dispatch:
     inputs:
       runner:
-        description: 'macOS 构建机（macos-26 拥堵或故障时可切到 macos-15 备用）'
+        description: 'macOS 构建机（ARM64 池拥堵时可选 macos-15-intel 独立机池）'
         type: choice
         default: 'macos-26'
         options:
           - 'macos-26'
           - 'macos-15'
+          - 'macos-15-intel'
 
 permissions:
   contents: write
