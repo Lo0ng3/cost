@@ -15,6 +15,14 @@ public class CostNativeModule: Module {
   public func definition() -> ModuleDefinition {
     Name("CostNative")
 
+    // 仅当由 Xcode 26 (macos-26) 编译且运行在 iOS 26+ 时为 true（此时系统原生 UIGlassEffect 与 UISegmentedControl 液态玻璃透镜生效）
+    Property("supportsNativeGlass") { () -> Bool in
+      #if compiler(>=6.2)
+      if #available(iOS 26.0, *) { return true }
+      #endif
+      return false
+    }
+
     Events("onSpeechResult", "onSpeechState", "onSpeechLevel", "onSpeechError")
 
     AsyncFunction("requestSpeechPermissions") { (promise: Promise) in
@@ -105,6 +113,9 @@ public class CostNativeModule: Module {
 
     View(NativeTabBarView.self) {
       Events("onValueChange")
+      Prop("titles") { (view: NativeTabBarView, value: [String]) in
+        view.setTitles(value)
+      }
       Prop("icons") { (view: NativeTabBarView, value: [String]) in
         view.setIcons(value)
       }
@@ -122,6 +133,9 @@ public class CostNativeModule: Module {
       }
       Prop("inactiveColor") { (view: NativeTabBarView, value: String) in
         view.setInactiveColor(value)
+      }
+      Prop("inactiveLabelColor") { (view: NativeTabBarView, value: String) in
+        view.setInactiveLabelColor(value)
       }
     }
 

@@ -11,6 +11,7 @@ if (Platform.OS === 'ios') {
 }
 
 export const hasNativeSpeech = Platform.OS === 'ios' && !!nativeMod;
+export const supportsNativeGlass = Platform.OS === 'ios' && !!nativeMod?.supportsNativeGlass;
 
 export async function requestSpeechPermissions() {
   if (!nativeMod?.requestSpeechPermissions) {

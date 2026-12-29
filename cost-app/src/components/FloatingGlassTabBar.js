@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { requireNativeViewManager } from 'expo-modules-core';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Reanimated, {
   runOnJS, useAnimatedStyle, useSharedValue, withSpring,
@@ -9,6 +10,16 @@ import LiquidGlassSurface from './LiquidGlassSurface';
 import NativeIcon from './NativeIcon';
 import { useTheme } from '../theme/ThemeProvider';
 import { hapticSelection } from '../utils/haptics';
+import { supportsNativeGlass } from '../utils/nativeBridge';
+
+let NativeTabBarView = null;
+if (Platform.OS === 'ios') {
+  try {
+    NativeTabBarView = requireNativeViewManager('CostNative', 'NativeTabBarView');
+  } catch {
+    NativeTabBarView = null;
+  }
+}
 
 const BAR_WIDTH = 228;
 const BAR_HEIGHT = 62;
@@ -20,7 +31,9 @@ const TABS = [
   { id: 'stats', label: '统计', icon: 'chart.pie', selectedIcon: 'chart.pie.fill', fallback: PieChart },
 ];
 
-// 底部悬浮通透液态玻璃导航胶囊（图标 + 文字上下排版 + 同心浅灰滑动选中胶囊 + 支持跟手横滑切换）
+// 底部悬浮液态玻璃图文导航胶囊：
+// - Xcode 26 + iOS 26+：直接使用原生 UISegmentedControl 液态玻璃交互透镜（图标+文字上下排版 + 黑白高对比 + 柔和灰胶囊）；
+// - Xcode 16 兼容构建或旧版系统：使用高透毛玻璃胶囊 + 120fps 跟手横滑同心选中胶囊。
 export default function FloatingGlassTabBar({ activeTab, onSelectTab }) {
   const { colors, isDark } = useTheme();
   const isIOS = Platform.OS === 'ios';
@@ -150,11 +163,43 @@ export default function FloatingGlassTabBar({ activeTab, onSelectTab }) {
     ],
   }));
 
-  const displayIndex = dragHoverIndex !== null ? dragHoverIndex : currentIdx;
   const activeInk = isDark ? '#FFFFFF' : '#111318';
   const inactiveIcon = isDark ? '#8E96A6' : '#8A909B';
   const inactiveLabel = isDark ? '#C8CFDC' : '#22262E';
   const pillBg = isDark ? 'rgba(255,255,255,0.16)' : 'rgba(15,20,30,0.085)';
+
+  // iOS 26 原生液态玻璃交互透镜路径（macos-26 编译生效）
+  if (supportsNativeGlass && NativeTabBarView) {
+    return (
+      <View
+        style={[
+          styles.shadowWrap,
+          {
+            shadowColor: colors.shadow,
+            shadowOpacity: isDark ? 0.28 : 0.11,
+          },
+        ]}
+      >
+        <NativeTabBarView
+          titles={TABS.map((t) => t.label)}
+          icons={TABS.map((t) => t.icon)}
+          selectedIcons={TABS.map((t) => t.selectedIcon)}
+          selectedIndex={currentIdx}
+          isDark={isDark}
+          activeColor={activeInk}
+          inactiveColor={inactiveIcon}
+          inactiveLabelColor={inactiveLabel}
+          onValueChange={(e) => {
+            const idx = e?.nativeEvent?.index;
+            if (typeof idx === 'number') commitIndex(idx);
+          }}
+          style={styles.nativeBar}
+        />
+      </View>
+    );
+  }
+
+  const displayIndex = dragHoverIndex !== null ? dragHoverIndex : currentIdx;
 
   return (
     <View
@@ -236,6 +281,10 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 10 },
     shadowRadius: 22,
     elevation: 9,
+  },
+  nativeBar: {
+    width: BAR_WIDTH,
+    height: BAR_HEIGHT,
   },
   bar: {
     width: BAR_WIDTH,

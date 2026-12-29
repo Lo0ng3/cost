@@ -32,7 +32,9 @@ export default function MainScreen({ navigation }) {
   const [dockExpanded, setDockExpanded] = useState(false);
 
   // 「我的」从左侧展开（延续印记左滑展开 + 120fps 跟手左滑/左边缘右滑关闭）
+  // 滑动期间严格拦截内部内容点击，防止左滑关抽屉时误触资产负债/账本管理/分类管理等行
   const [profileOpen, setProfileOpen] = useState(false);
+  const blockProfileTapUntilRef = useRef(0);
   const sidebarWidthSV = useSharedValue(winW);
   const sidebarX = useSharedValue(-winW);
   const sidebarOverlayOpacity = useSharedValue(0);
@@ -40,12 +42,21 @@ export default function MainScreen({ navigation }) {
   const sidebarDragging = useSharedValue(false);
   const sidebarDismissed = useSharedValue(false);
 
+  const markProfileSwiping = useCallback(() => {
+    blockProfileTapUntilRef.current = Date.now() + 650;
+  }, []);
+
+  const isProfileSwipeBlocked = useCallback(() => (
+    Date.now() < blockProfileTapUntilRef.current
+  ), []);
+
   useEffect(() => {
     sidebarWidthSV.value = winW;
     if (!profileOpen) sidebarX.value = -winW;
   }, [winW, profileOpen, sidebarWidthSV, sidebarX]);
 
   const finishProfileClose = useCallback(() => {
+    blockProfileTapUntilRef.current = Date.now() + 650;
     setProfileOpen(false);
   }, []);
 
@@ -53,6 +64,7 @@ export default function MainScreen({ navigation }) {
     if (open) {
       Keyboard.dismiss();
       setDockExpanded(false);
+      blockProfileTapUntilRef.current = 0;
       if (sidebarX.value > 0) sidebarX.value = -sidebarWidthSV.value;
     }
     setProfileOpen(open);
@@ -63,8 +75,8 @@ export default function MainScreen({ navigation }) {
   const sidebarPanGesture = useMemo(() => (
     Gesture.Pan()
       .enabled(profileOpen)
-      .activeOffsetX([-14, 14])
-      .failOffsetY([-14, 14])
+      .activeOffsetX([-8, 8])
+      .failOffsetY([-12, 12])
       .onBegin((e) => {
         'worklet';
         sidebarLeftEdge.value = e.x <= 40;
@@ -74,6 +86,7 @@ export default function MainScreen({ navigation }) {
       .onStart(() => {
         'worklet';
         sidebarDragging.value = true;
+        runOnJS(markProfileSwiping)();
       })
       .onUpdate((e) => {
         'worklet';
@@ -93,16 +106,17 @@ export default function MainScreen({ navigation }) {
       })
       .onEnd((e) => {
         'worklet';
+        runOnJS(markProfileSwiping)();
         const w = sidebarWidthSV.value;
         const curX = sidebarX.value;
-        if (curX < 0 && (curX < -w * 0.22 || e.velocityX < -420)) {
+        if (curX < 0 && (curX < -w * 0.20 || e.velocityX < -380)) {
           sidebarDismissed.value = true;
           sidebarX.value = withSpring(-w, { stiffness: 260, damping: 26, mass: 0.65, velocity: e.velocityX });
           sidebarOverlayOpacity.value = withTiming(0, { duration: 150 });
           runOnJS(finishProfileClose)();
           return;
         }
-        if (curX > 0 && (curX > w * 0.22 || e.velocityX > 420)) {
+        if (curX > 0 && (curX > w * 0.20 || e.velocityX > 380)) {
           sidebarDismissed.value = true;
           sidebarX.value = withTiming(w, { duration: 180, easing: Easing.out(Easing.cubic) }, (finished) => {
             if (finished) sidebarX.value = -w;
@@ -118,6 +132,9 @@ export default function MainScreen({ navigation }) {
         'worklet';
         const wasDragging = sidebarDragging.value;
         sidebarDragging.value = false;
+        if (wasDragging) {
+          runOnJS(markProfileSwiping)();
+        }
         if (wasDragging && !sidebarDismissed.value && sidebarX.value !== 0) {
           sidebarX.value = withSpring(0, SIDEBAR_SPRING);
           sidebarOverlayOpacity.value = withTiming(1, { duration: 120 });
@@ -125,7 +142,7 @@ export default function MainScreen({ navigation }) {
       })
   ), [
     profileOpen, sidebarLeftEdge, sidebarDragging, sidebarDismissed, sidebarWidthSV,
-    sidebarX, sidebarOverlayOpacity, finishProfileClose,
+    sidebarX, sidebarOverlayOpacity, markProfileSwiping, finishProfileClose,
   ]);
 
   const sidebarOverlayStyle = useAnimatedStyle(() => ({
@@ -247,6 +264,7 @@ export default function MainScreen({ navigation }) {
             navigation={navigation}
             onClose={() => toggleProfile(false)}
             parentPanGesture={sidebarPanGesture}
+            isSwipeBlocked={isProfileSwipeBlocked}
           />
         </Reanimated.View>
       </GestureDetector>

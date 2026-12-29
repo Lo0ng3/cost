@@ -375,6 +375,28 @@ export function CostProvider({ children }) {
     });
   }, [mutateState]);
 
+  const renameLedger = useCallback((oldId, newName) => {
+    const clean = String(newName || '').trim();
+    if (!oldId || !clean || clean === oldId) return false;
+    let changed = false;
+    mutateState((prev) => {
+      if (prev.ledgers.some((l) => l.id === clean || l.name === clean)) return prev;
+      const nextLedgers = prev.ledgers.map((l) => (l.id === oldId ? { ...l, id: clean, name: clean } : l));
+      const nextTxs = prev.transactions.map((t) => {
+        const ls = getTxLedgers(t);
+        if (!ls.includes(oldId)) return t;
+        const mapped = ls.map((x) => (x === oldId ? clean : x));
+        return { ...t, ledger: mapped[0], ledgers: mapped };
+      });
+      changed = true;
+      return { ...prev, ledgers: nextLedgers, transactions: nextTxs };
+    });
+    if (changed) {
+      setActiveLedger((cur) => (cur === oldId ? clean : cur));
+    }
+    return changed;
+  }, [mutateState]);
+
   const deleteLedger = useCallback((ledgerId) => {
     mutateState((prev) => {
       if (prev.ledgers.length <= 1) return prev;
@@ -644,6 +666,7 @@ export function CostProvider({ children }) {
     calibrateAccount,
     addAccount,
     addLedger,
+    renameLedger,
     deleteLedger,
     addCategory,
     deleteCategory,
@@ -655,7 +678,7 @@ export function CostProvider({ children }) {
   }), [
     state, hydrated, hideFlags, toggleHide, activeLedger, assetTotals, monthlyHistory,
     commitDrafts, updateTransaction, deleteTransaction, updateTransfer, deleteTransfer,
-    calibrateAccount, addAccount, addLedger, deleteLedger, addCategory, deleteCategory,
+    calibrateAccount, addAccount, addLedger, renameLedger, deleteLedger, addCategory, deleteCategory,
     renameCategory, renameSubCategory, deleteSubCategory, updateAiConfig, applyImportedResult,
   ]);
 

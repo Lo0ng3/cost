@@ -1,10 +1,10 @@
 import ExpoModulesCore
 import UIKit
 
-// 苹果真·原生液态玻璃背景视图（继承自印记 lifelog-app）：
-// - iOS 26+：UIGlassEffect(style: .regular) + UICornerConfiguration；
-// - 旧版 Xcode 编译在 iOS 26 真机运行时：动态加载 UIGlassEffect 兜底；
-// - iOS 15~18：降级 systemUltraThinMaterial。
+// 苹果液态玻璃背景视图：
+// - Xcode 26 (macos-26) + iOS 26+：直接使用苹果官方 UIGlassEffect(style: .regular) + UICornerConfiguration；
+// - Xcode 16 (macos-15 / macos-15-intel) 或 iOS 15~18：直接走系统高透毛玻璃 + 细腻玻璃高光描边，
+//   避免在 SDK 18 二进制里动态实例化 UIGlassEffect 被 iOS 26 兼容模式静默跳过而变成全透明。
 public final class LiquidGlassView: ExpoView {
   private let effectView = UIVisualEffectView(effect: nil)
   private var cornerRadiusValue: CGFloat = 24
@@ -86,34 +86,16 @@ public final class LiquidGlassView: ExpoView {
     }
     #endif
 
-    if let glassClass = NSClassFromString("UIGlassEffect") as? NSObject.Type {
-      let glassObj = glassClass.init()
-      let setInteractiveSel = NSSelectorFromString("setInteractive:")
-      if glassObj.responds(to: setInteractiveSel) {
-        typealias SetBoolIMP = @convention(c) (AnyObject, Selector, Bool) -> Void
-        let imp = glassObj.method(for: setInteractiveSel)
-        let fn = unsafeBitCast(imp, to: SetBoolIMP.self)
-        fn(glassObj, setInteractiveSel, interactiveMode)
-      }
-      if let visualEffect = glassObj as? UIVisualEffect {
-        usingNativeGlass = true
-        effectView.effect = visualEffect
-        effectView.contentView.backgroundColor = .clear
-        effectView.layer.borderWidth = 0
-        effectView.layer.borderColor = nil
-        applyCorners()
-        return
-      }
-    }
-
     usingNativeGlass = false
-    let blurStyle: UIBlurEffect.Style = darkMode ? .systemUltraThinMaterialDark : .systemUltraThinMaterialLight
+    let blurStyle: UIBlurEffect.Style = darkMode ? .systemChromeMaterialDark : .systemChromeMaterialLight
     effectView.effect = UIBlurEffect(style: blurStyle)
-    effectView.contentView.backgroundColor = .clear
-    effectView.layer.borderWidth = 0.5
+    effectView.contentView.backgroundColor = darkMode
+      ? UIColor(white: 0.16, alpha: 0.24)
+      : UIColor(white: 1.0, alpha: 0.30)
+    effectView.layer.borderWidth = 0.75
     effectView.layer.borderColor = darkMode
-      ? UIColor(white: 1.0, alpha: 0.18).cgColor
-      : UIColor(white: 1.0, alpha: 0.58).cgColor
+      ? UIColor(white: 1.0, alpha: 0.22).cgColor
+      : UIColor(white: 1.0, alpha: 0.80).cgColor
     applyCorners()
   }
 }
